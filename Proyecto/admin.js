@@ -4,6 +4,14 @@ const SUPABASE_URL = "https://ypnkyhjuiaubmpfzprlh.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlwbmt5aGp1aWF1Ym1wZnpwcmxoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2MjA4OTEsImV4cCI6MjEwODE5Njg5MX0.YpZABNNXWf700SVkaeeVaXw8pf-giw9ZV4sIjmgZB3A";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+const CATEGORIAS = {
+    1: 'Deportes 🎾',
+    2: 'Calzado 👟',
+    3: 'Accesorios 🕶️',
+    4: 'Regalos 🎁',
+    5: 'Maquillaje 💄'
+};
+
 const BUCKET_PRODUCTOS = 'productos';
 let inventarioCache = [];
 
@@ -23,6 +31,11 @@ function escapeHtml(text) {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
+}
+
+function obtenerNombreCategoria(idCategoria) {
+    const numId = Number(idCategoria);
+    return CATEGORIAS[numId] || 'Sin categoría';
 }
 
 async function verificarAccesoAdmin() {
@@ -84,6 +97,7 @@ async function cargarProductos() {
         const precioFormateado = formatearColones(prod.precio);
         const stockCant = Number(prod.stock ?? 0);
         const badgeStock = stockCant > 0 ? 'bg-success' : 'bg-secondary';
+        const nombreCategoria = obtenerNombreCategoria(prod.id_categoria);
 
         tbody.innerHTML += `
             <tr>
@@ -92,7 +106,8 @@ async function cargarProductos() {
                 </td>
                 <td>
                     <div class="fw-semibold">${escapeHtml(prod.nombre)}</div>
-                    ${prod.descripcion ? `<small class="text-muted d-block text-truncate" style="max-width: 240px;">${escapeHtml(prod.descripcion)}</small>` : ''}
+                    <span class="badge bg-light text-dark border mt-1">${escapeHtml(nombreCategoria)}</span>
+                    ${prod.descripcion ? `<small class="text-muted d-block text-truncate mt-1" style="max-width: 240px;">${escapeHtml(prod.descripcion)}</small>` : ''}
                 </td>
                 <td>${precioFormateado}</td>
                 <td>
@@ -106,7 +121,7 @@ async function cargarProductos() {
                         <button type="button" class="btn btn-outline-success btn-stock-delta" data-id="${idProd}" data-delta="1" title="Sumar 1 unidad">
                             <i class="bi bi-plus"></i>
                         </button>
-                        <button type="button" class="btn btn-outline-primary btn-editar-prod" data-id="${idProd}" title="Editar stock o descripción">
+                        <button type="button" class="btn btn-outline-primary btn-editar-prod" data-id="${idProd}" title="Editar producto">
                             <i class="bi bi-pencil"></i>
                         </button>
                         <button type="button" class="btn btn-outline-danger btn-eliminar-prod" data-id="${idProd}" title="Eliminar producto">
@@ -155,6 +170,8 @@ async function editarProductoModal(idProducto) {
     const prod = inventarioCache.find(item => Number(item.id_producto) === idProducto);
     if (!prod) return;
 
+    const catActual = prod.id_categoria ? Number(prod.id_categoria) : '';
+
     const { value: formValues } = await Swal.fire({
         title: 'Editar Producto',
         html: `
@@ -173,6 +190,16 @@ async function editarProductoModal(idProducto) {
                     </div>
                 </div>
 
+                <label class="form-label fw-semibold mb-1" for="swalCategoria">Categoría</label>
+                <select id="swalCategoria" class="form-select mb-3">
+                    <option value="">Sin categoría</option>
+                    <option value="1" ${catActual === 1 ? 'selected' : ''}>Deportes 🎾</option>
+                    <option value="2" ${catActual === 2 ? 'selected' : ''}>Calzado 👟</option>
+                    <option value="3" ${catActual === 3 ? 'selected' : ''}>Accesorios 🕶️</option>
+                    <option value="4" ${catActual === 4 ? 'selected' : ''}>Regalos 🎁</option>
+                    <option value="5" ${catActual === 5 ? 'selected' : ''}>Maquillaje 💄</option>
+                </select>
+
                 <label class="form-label fw-semibold mb-1" for="swalDescripcion">Descripción</label>
                 <textarea id="swalDescripcion" class="form-control" rows="3">${escapeHtml(prod.descripcion || '')}</textarea>
             </div>
@@ -187,6 +214,8 @@ async function editarProductoModal(idProducto) {
             const nombre = document.getElementById('swalNombre').value.trim();
             const precio = parseFloat(document.getElementById('swalPrecio').value);
             const stock = parseInt(document.getElementById('swalStock').value, 10);
+            const catVal = document.getElementById('swalCategoria').value;
+            const id_categoria = catVal ? parseInt(catVal, 10) : null;
             const descripcion = document.getElementById('swalDescripcion').value.trim();
 
             if (!nombre) {
@@ -206,6 +235,7 @@ async function editarProductoModal(idProducto) {
                 nombre,
                 precio,
                 stock,
+                id_categoria,
                 descripcion: descripcion || null
             };
         }
@@ -300,11 +330,18 @@ document.addEventListener('DOMContentLoaded', async () => {
             const nombre = document.getElementById('nombreProd').value.trim();
             const precio = parseFloat(document.getElementById('precioProd').value);
             const stock = parseInt(document.getElementById('stockProd').value, 10);
+            const catSelect = document.getElementById('categoriaProd');
+            const id_categoria = catSelect && catSelect.value ? parseInt(catSelect.value, 10) : null;
             const archivo = document.getElementById('imagenProd').files[0];
             const descripcion = document.getElementById('descripcionProd').value.trim();
 
             if (!nombre || Number.isNaN(precio) || precio < 0 || Number.isNaN(stock) || stock < 0 || !archivo) {
                 Swal.fire('Datos incompletos', 'Revisa el nombre, precio, stock e imagen del producto.', 'warning');
+                return;
+            }
+
+            if (!id_categoria) {
+                Swal.fire('Categoría requerida', 'Selecciona una categoría para el producto.', 'warning');
                 return;
             }
 
@@ -327,6 +364,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         nombre,
                         precio,
                         stock,
+                        id_categoria,
                         imagen_url,
                         descripcion: descripcion || null,
                         activo: true
