@@ -42,7 +42,8 @@ async function cargarProductos() {
 
     const { data: productos, error } = await supabase
         .from('productos')
-        .select('*');
+        .select('*')
+        .order('id_producto', { ascending: false });
 
     if (error) {
         console.error('Error al cargar productos:', error.message);
@@ -57,15 +58,21 @@ async function cargarProductos() {
 
     tbody.innerHTML = '';
     productos.forEach(prod => {
-        const idProd = prod.id ?? prod.id_producto;
-        const imgUrl = prod.imagen || 'logo.jpeg';
+        const idProd = prod.id_producto;
+        const imgUrl = prod.imagen_url || 'logo.jpeg';
+        const precioFormateado = new Intl.NumberFormat('es-CR', {
+            style: 'currency',
+            currency: 'CRC',
+            minimumFractionDigits: 0
+        }).format(Number(prod.precio));
+
         tbody.innerHTML += `
             <tr>
                 <td><img src="${imgUrl}" alt="${prod.nombre}" width="50" height="50" class="object-fit-cover rounded"></td>
                 <td class="fw-semibold">${prod.nombre}</td>
-                <td>$${Number(prod.precio).toFixed(2)}</td>
+                <td>${precioFormateado}</td>
                 <td>
-                    <button class="btn btn-sm btn-outline-danger" onclick="eliminarProducto('${idProd}')">
+                    <button class="btn btn-sm btn-outline-danger" onclick="eliminarProducto(${idProd})">
                         <i class="bi bi-trash"></i>
                     </button>
                 </td>
@@ -114,11 +121,18 @@ document.getElementById('productoForm').addEventListener('submit', async (e) => 
         .from(BUCKET_PRODUCTOS)
         .getPublicUrl(nombreArchivo);
 
-    const imagen = urlData.publicUrl;
+    const imagen_url = urlData.publicUrl;
 
     const { error: dbError } = await supabase
         .from('productos')
-        .insert([{ nombre, precio, imagen, descripcion }]);
+        .insert([{
+            nombre,
+            precio,
+            imagen_url,
+            descripcion: descripcion || null,
+            stock: 0,
+            activo: true
+        }]);
 
     if (dbError) {
         Swal.fire({
@@ -143,7 +157,7 @@ document.getElementById('productoForm').addEventListener('submit', async (e) => 
     cargarProductos();
 });
 
-window.eliminarProducto = async function(id) {
+window.eliminarProducto = async function(idProducto) {
     const confirmacion = await Swal.fire({
         title: '¿Estás seguro?',
         text: 'Esta acción eliminará el producto de la tienda.',
@@ -156,9 +170,19 @@ window.eliminarProducto = async function(id) {
     });
 
     if (confirmacion.isConfirmed) {
-        let { error } = await supabase.from('productos').delete().eq('id', id);
+        const { error } = await supabase
+            .from('productos')
+            .delete()
+            .eq('id_producto', idProducto);
+
         if (error) {
-            await supabase.from('productos').delete().eq('id_producto', id);
+            Swal.fire({
+                title: 'Error al eliminar',
+                text: error.message,
+                icon: 'error',
+                confirmButtonColor: '#ff66c4'
+            });
+            return;
         }
 
         Swal.fire({
