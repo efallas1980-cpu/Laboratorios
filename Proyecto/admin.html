@@ -35,7 +35,7 @@
         <div class="row mb-4">
             <div class="col-12">
                 <h2 class="fw-bold text-dey-blue"><i class="bi bi-speedometer2 me-2"></i>Panel de Control de Productos</h2>
-                <p class="text-muted">Agrega o elimina los productos que se muestran en la tienda.</p>
+                <p class="text-muted">Agrega, consulta stock o elimina los productos que se muestran en la tienda.</p>
             </div>
         </div>
 
@@ -51,8 +51,12 @@
                                 <input type="text" class="form-control" id="nombreProd" required>
                             </div>
                             <div class="mb-3">
-                                <label for="precioProd" class="form-label fw-semibold">Precio ($ o ₡)</label>
-                                <input type="number" step="0.01" class="form-control" id="precioProd" required>
+                                <label for="precioProd" class="form-label fw-semibold">Precio (₡)</label>
+                                <input type="number" step="0.01" min="0" class="form-control" id="precioProd" required>
+                            </div>
+                            <div class="mb-3">
+                                <label for="stockProd" class="form-label fw-semibold">Cantidad en Stock</label>
+                                <input type="number" class="form-control" id="stockProd" min="0" value="1" required>
                             </div>
                             <div class="mb-3">
                                 <label for="imagenProd" class="form-label fw-semibold">Imagen del Producto</label>
@@ -84,6 +88,7 @@
                                         <th>Imagen</th>
                                         <th>Nombre</th>
                                         <th>Precio</th>
+                                        <th>Stock</th>
                                         <th>Acciones</th>
                                     </tr>
                                 </thead>
