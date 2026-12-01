@@ -82,7 +82,7 @@
         <!-- SECCIÓN DE PRODUCTOS -->
         <section id="productos" class="mb-5">
             <h3 class="fw-bold mb-4 text-dey-blue">Productos Destacados</h3>
-            <div class="row g-3">
+            <div class="row g-3 mb-5">
                 <div class="col-md-3">
                     <div class="card h-100 shadow-sm border-0">
                         <div class="card-body text-center">
@@ -124,6 +124,11 @@
                     </div>
                 </div>
             </div>
+
+            <h4 class="fw-bold mb-3 text-dey-blue">Catálogo Disponible</h4>
+            <div id="catalogoProductos" class="row g-3">
+                <p class="text-center text-muted py-4">Cargando productos...</p>
+            </div>
         </section>
 
     </main>
@@ -137,5 +142,6 @@
     
     <!-- Script que revisa la sesión y cambia el menú dinámicamente -->
     <script src="auth-navbar.js" type="module"></script>
+    <script src="index.js" type="module"></script>
 </body>
 </html>
