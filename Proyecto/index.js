@@ -33,6 +33,44 @@ function escapeHtml(text) {
         .replace(/'/g, "&#039;");
 }
 
+async function actualizarContadorCarrito() {
+    const badge = document.getElementById('contadorCarrito');
+    if (!badge) return;
+
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+        badge.textContent = '0';
+        return;
+    }
+
+    const { data: carritoActivo, error: errorCarrito } = await supabase
+        .from('carrito')
+        .select('id_carrito')
+        .eq('id_usuario', user.id)
+        .eq('estado', 'activo')
+        .order('id_carrito', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (errorCarrito || !carritoActivo) {
+        badge.textContent = '0';
+        return;
+    }
+
+    const { data: items, error: errorItems } = await supabase
+        .from('item_carrito')
+        .select('cantidad')
+        .eq('id_carrito', carritoActivo.id_carrito);
+
+    if (errorItems) {
+        badge.textContent = '0';
+        return;
+    }
+
+    const totalUnidades = (items || []).reduce((acc, item) => acc + Number(item.cantidad || 0), 0);
+    badge.textContent = String(totalUnidades);
+}
+
 function renderizarTarjetaProducto(prod) {
     const imgUrl = prod.imagen_url || 'logo.jpeg';
     const precioFmt = formatearColones(prod.precio);
@@ -76,7 +114,6 @@ function renderizarCatalogo() {
     if (categoriaSeleccionada === 'all') {
         if (titulo) titulo.textContent = 'Catálogo Disponible';
 
-        // Agrupar por las categorías oficiales
         CATEGORIAS_TIENDA.forEach(cat => {
             const items = productosCache.filter(p => Number(p.id_categoria) === cat.id);
             if (items.length > 0) {
@@ -89,7 +126,6 @@ function renderizarCatalogo() {
             }
         });
 
-        // Mostrar al final cualquier producto que haya quedado sin categoría
         const sinCategoria = productosCache.filter(p => !p.id_categoria);
         if (sinCategoria.length > 0) {
             htmlFinal += `
@@ -146,7 +182,6 @@ function inicializarFiltrosCategoria() {
     const botones = document.querySelectorAll('.btn-filtro-cat');
     botones.forEach(btn => {
         btn.addEventListener('click', () => {
-            // Actualizar estado visual de los botones
             botones.forEach(b => {
                 b.classList.remove('btn-dark', 'active');
                 b.classList.add('btn-outline-dark');
@@ -154,7 +189,6 @@ function inicializarFiltrosCategoria() {
             btn.classList.remove('btn-outline-dark');
             btn.classList.add('btn-dark', 'active');
 
-            // Aplicar filtro y re-renderizar sin hacer otra consulta a Supabase
             categoriaSeleccionada = btn.dataset.categoria || 'all';
             renderizarCatalogo();
         });
@@ -279,6 +313,8 @@ async function manejarAgregarAlCarrito(idProducto) {
             .update({ fecha_actualizacion: new Date().toISOString() })
             .eq('id_carrito', idCarrito);
 
+        await actualizarContadorCarrito();
+
         Swal.fire({
             icon: 'success',
             title: 'Agregado al carrito',
@@ -295,6 +331,7 @@ async function manejarAgregarAlCarrito(idProducto) {
 
 document.addEventListener('DOMContentLoaded', async () => {
     inicializarFiltrosCategoria();
+    await actualizarContadorCarrito();
     await cargarProductosDesdeSupabase();
 
     const contenedor = document.getElementById('catalogoProductos');

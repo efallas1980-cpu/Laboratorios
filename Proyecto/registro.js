@@ -10,10 +10,11 @@ document.getElementById('registroForm').addEventListener('submit', async (e) => 
 
     const nombre = document.getElementById('nombre').value.trim();
     const email = document.getElementById('email').value.trim();
+    const telefono = document.getElementById('telefono').value.trim();
     const password = document.getElementById('password').value.trim();
-    const passwordConfirm = document.getElementById('passwordConfirm').value.trim(); // <-- Campo de confirmación
+    const passwordConfirm = document.getElementById('passwordConfirm').value.trim();
 
-    if (!nombre || !email || !password || !passwordConfirm) {
+    if (!nombre || !email || !telefono || !password || !passwordConfirm) {
         Swal.fire({
             title: 'Campos incompletos',
             text: 'Por favor llena todos los campos.',
@@ -23,7 +24,6 @@ document.getElementById('registroForm').addEventListener('submit', async (e) => 
         return;
     }
 
-    // Validar si las contraseñas coinciden
     if (password !== passwordConfirm) {
         Swal.fire({
             title: 'Las contraseñas no coinciden',
@@ -39,26 +39,33 @@ document.getElementById('registroForm').addEventListener('submit', async (e) => 
         const { data: authData, error: authError } = await supabase.auth.signUp({
             email: email,
             password: password,
+            options: {
+                data: {
+                    nombre: nombre,
+                    telefono: telefono
+                }
+            }
         });
 
         if (authError) throw authError;
 
-        // ID único generado por Supabase para este usuario
         const userId = authData.user?.id;
 
         if (userId) {
-            // 2. Insertar el registro incluyendo password_hash 
+            // 2. Insertar o actualizar el registro en tabla usuarios incluyendo telefono
             const { error: dbError } = await supabase
                 .from('usuarios')
-                .insert([
-                    { 
-                        id_usuario: userId, 
+                .upsert([
+                    {
+                        id_usuario: userId,
                         nombre: nombre,
                         correo: email,
-                        password_hash: 'auth_supabase', // Evita errores si la columna es obligatoria
-                        rol: 'cliente' 
+                        telefono: telefono,
+                        password_hash: 'auth_supabase',
+                        rol: 'cliente',
+                        activo: true
                     }
-                ]);
+                ], { onConflict: 'id_usuario' });
 
             if (dbError) {
                 console.error('Error detallado al guardar en tabla usuarios:', dbError.message);
@@ -67,7 +74,6 @@ document.getElementById('registroForm').addEventListener('submit', async (e) => 
             }
         }
 
-        // Éxito
         Swal.fire({
             title: '¡Registro exitoso!',
             text: 'Tu cuenta ha sido creada correctamente. Ya puedes iniciar sesión.',

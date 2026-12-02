@@ -6,6 +6,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 let carritoActualId = null;
 let itemsCache = [];
+let procesandoCompra = false;
 
 function formatearColones(monto) {
     return new Intl.NumberFormat('es-CR', {
@@ -24,161 +25,6 @@ function escapeHtml(text) {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
 }
-function generarComprobantePdf({ idPedido, fechaIso, items, totalMonto, notaEntrega, correoUsuario }) {
-    const { jsPDF } = window.jspdf || {};
-    if (!jsPDF) return;
-
-    const doc = new jsPDF();
-    doc.setFontSize(18);
-    doc.text('DEY Online Store - Comprobante de Pedido', 14, 20);
-
-    doc.setFontSize(11);
-    doc.text(`Pedido #: ${idPedido}`, 14, 32);
-    doc.text(`Fecha: ${new Date(fechaIso).toLocaleString('es-CR')}`, 14, 39);
-    if (correoUsuario) doc.text(`Cliente: ${correoUsuario}`, 14, 46);
-    if (notaEntrega) doc.text(`Entrega / Nota: ${notaEntrega}`, 14, 53);
-
-    let y = notaEntrega ? 66 : 60;
-    doc.setFontSize(11);
-    doc.text('Detalle de productos:', 14, y);
-    y += 8;
-
-    items.forEach(item => {
-        const nombre = item.productos?.nombre || 'Producto';
-        const cant = Number(item.cantidad || 1);
-        const precio = Number(item.productos?.precio || 0);
-        const subtotal = cant * precio;
-        doc.text(`- ${nombre} x${cant} (${formatearColones(precio)} c/u) = ${formatearColones(subtotal)}`, 14, y);
-        y += 7;
-    });
-
-    y += 4;
-    doc.setFontSize(13);
-    doc.text(`Total: ${formatearColones(totalMonto)}`, 14, y);
-
-    y += 12;
-    doc.setFontSize(9);
-    doc.text('Proyecto académico sin cobro en línea. Pedido sujeto a coordinación con la tienda.', 14, y);
-
-    doc.save(`comprobante_pedido_${idPedido}.pdf`);
-}
-
-async function procesarFinalizarCompra() {
-    if (!carritoActualId || itemsCache.length === 0) return;
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
-        window.location.href = 'login.html';
-        return;
-    }
-
-    const { value: datosEntrega } = await Swal.fire({
-        title: 'Confirmar pedido',
-        html: `
-            <div class="text-start">
-                <label class="form-label fw-semibold" for="swalNotaEntrega">Dirección o punto de entrega / observación</label>
-                <input id="swalNotaEntrega" class="form-control" placeholder="Ej: Heredia centro o retiro a coordinar">
-                <small class="text-muted d-block mt-2">No se realizará ningún cobro en línea.</small>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonColor: '#ff66c4',
-        cancelButtonColor: '#6c757d',
-        confirmButtonText: 'Registrar y descargar PDF',
-        cancelButtonText: 'Cancelar',
-        preConfirm: () => ({
-            notaEntrega: document.getElementById('swalNotaEntrega').value.trim()
-        })
-    });
-
-    if (!datosEntrega) return;
-
-    const totalMonto = itemsCache.reduce((acc, item) => {
-        return acc + Number(item.cantidad || 0) * Number(item.productos?.precio || 0);
-    }, 0);
-
-    const fechaIso = new Date().toISOString();
-
-    try {
-        // 1. Crear pedido en 'pedidos'
-        const { data: pedidoCreado, error: errorPedido } = await supabase
-            .from('pedidos')
-            .insert([{
-                id_usuario: user.id,
-                id_direccion: null,
-                fecha: fechaIso,
-                total: totalMonto,
-                estado: 'Pendiente'
-            }])
-            .select('id_pedido')
-            .single();
-
-        if (errorPedido) throw errorPedido;
-
-        const idPedido = pedidoCreado.id_pedido;
-
-        // 2. Insertar filas en 'detalle_pedido' y descontar stock en 'productos'
-        for (const item of itemsCache) {
-            const cant = Number(item.cantidad || 1);
-            const precioUnit = Number(item.productos?.precio || 0);
-            const stockActual = Number(item.productos?.stock ?? 0);
-            const nuevoStock = Math.max(0, stockActual - cant);
-
-            const { error: errorDetalle } = await supabase
-                .from('detalle_pedido')
-                .insert([{
-                    id_pedido: idPedido,
-                    id_producto: item.id_producto,
-                    cantidad: cant,
-                    precio_unitario: precioUnit
-                }]);
-
-            if (errorDetalle) throw errorDetalle;
-
-            const { error: errorStock } = await supabase
-                .from('productos')
-                .update({ stock: nuevoStock })
-                .eq('id_producto', item.id_producto);
-
-            if (errorStock) throw errorStock;
-        }
-
-        // 3. Marcar carrito como convertido y limpiar ítems
-        await supabase
-            .from('item_carrito')
-            .delete()
-            .eq('id_carrito', carritoActualId);
-
-        await supabase
-            .from('carrito')
-            .update({ estado: 'convertido', fecha_actualizacion: fechaIso })
-            .eq('id_carrito', carritoActualId);
-
-        // 4. Descargar PDF comprobante
-        generarComprobantePdf({
-            idPedido,
-            fechaIso,
-            items: itemsCache,
-            totalMonto,
-            notaEntrega: datosEntrega.notaEntrega,
-            correoUsuario: user.email
-        });
-
-        await Swal.fire({
-            icon: 'success',
-            title: `Pedido #${idPedido} registrado`,
-            text: 'Se generó tu comprobante PDF y se actualizó el inventario.',
-            confirmButtonColor: '#ff66c4'
-        });
-
-        carritoActualId = null;
-        itemsCache = [];
-        renderizarCarritoVacio('¡Gracias por tu pedido! Tu comprobante PDF se descargó.');
-    } catch (error) {
-        console.error('Error al finalizar compra:', error.message);
-        Swal.fire('Error', error.message || 'No se pudo completar el pedido.', 'error');
-    }
-}
 
 function actualizarResumen(totalUnidades, totalMonto, hayItems) {
     const elCant = document.getElementById('resumenCantidad');
@@ -190,8 +36,8 @@ function actualizarResumen(totalUnidades, totalMonto, hayItems) {
     if (elCant) elCant.textContent = `${totalUnidades} ud${totalUnidades === 1 ? '' : 's'}.`;
     if (elSub) elSub.textContent = formatearColones(totalMonto);
     if (elTot) elTot.textContent = formatearColones(totalMonto);
-    if (btnFinalizar) btnFinalizar.disabled = !hayItems;
-    if (btnVaciar) btnVaciar.disabled = !hayItems;
+    if (btnFinalizar) btnFinalizar.disabled = !hayItems || procesandoCompra;
+    if (btnVaciar) btnVaciar.disabled = !hayItems || procesandoCompra;
 }
 
 function renderizarCarritoVacio(mensaje = 'Tu carrito está vacío por ahora.') {
@@ -438,6 +284,190 @@ async function vaciarCarritoCompleto() {
     await cargarCarrito();
 }
 
+function generarComprobantePdf({ idPedido, fechaIso, items, totalMonto, notaEntrega, correoUsuario }) {
+    const { jsPDF } = window.jspdf || {};
+    if (!jsPDF) return;
+
+    const doc = new jsPDF();
+    doc.setFontSize(18);
+    doc.text('DEY Online Store - Comprobante de Pedido', 14, 20);
+
+    doc.setFontSize(11);
+    doc.text(`Pedido #: ${idPedido}`, 14, 32);
+    doc.text(`Fecha: ${new Date(fechaIso).toLocaleString('es-CR')}`, 14, 39);
+    if (correoUsuario) doc.text(`Cliente: ${correoUsuario}`, 14, 46);
+    if (notaEntrega) doc.text(`Entrega / Nota: ${notaEntrega}`, 14, 53);
+
+    let y = notaEntrega ? 66 : 60;
+    doc.setFontSize(11);
+    doc.text('Detalle de productos:', 14, y);
+    y += 8;
+
+    items.forEach(item => {
+        const nombre = item.productos?.nombre || 'Producto';
+        const cant = Number(item.cantidad || 1);
+        const precio = Number(item.productos?.precio || 0);
+        const subtotal = cant * precio;
+        doc.text(`- ${nombre} x${cant} (${formatearColones(precio)} c/u) = ${formatearColones(subtotal)}`, 14, y);
+        y += 7;
+    });
+
+    y += 4;
+    doc.setFontSize(13);
+    doc.text(`Total: ${formatearColones(totalMonto)}`, 14, y);
+
+    y += 12;
+    doc.setFontSize(9);
+    doc.text('Proyecto académico sin cobro en línea. Pedido sujeto a coordinación con la tienda.', 14, y);
+
+    doc.save(`comprobante_pedido_${idPedido}.pdf`);
+}
+
+async function procesarFinalizarCompra() {
+    if (!carritoActualId || itemsCache.length === 0 || procesandoCompra) return;
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) {
+        window.location.href = 'login.html';
+        return;
+    }
+
+    // Validar stock antes de confirmar
+    for (const item of itemsCache) {
+        const cant = Number(item.cantidad || 1);
+        const stockActual = Number(item.productos?.stock ?? 0);
+        if (cant > stockActual) {
+            Swal.fire(
+                'Stock insuficiente',
+                `"${item.productos?.nombre || 'Un producto'}" solo tiene ${stockActual} unidad(es) disponible(s).`,
+                'warning'
+            );
+            return;
+        }
+    }
+
+    const { value: datosEntrega } = await Swal.fire({
+        title: 'Confirmar pedido',
+        html: `
+            <div class="text-start">
+                <label class="form-label fw-semibold" for="swalNotaEntrega">Dirección o punto de entrega / observación</label>
+                <input id="swalNotaEntrega" class="form-control" placeholder="Ej: Heredia centro o retiro a coordinar">
+                <small class="text-muted d-block mt-2">No se realizará ningún cobro en línea.</small>
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonColor: '#ff66c4',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Registrar y descargar PDF',
+        cancelButtonText: 'Cancelar',
+        preConfirm: () => ({
+            notaEntrega: document.getElementById('swalNotaEntrega').value.trim()
+        })
+    });
+
+    if (!datosEntrega) return;
+
+    procesandoCompra = true;
+    actualizarResumen(
+        itemsCache.reduce((acc, i) => acc + Number(i.cantidad || 0), 0),
+        itemsCache.reduce((acc, i) => acc + Number(i.cantidad || 0) * Number(i.productos?.precio || 0), 0),
+        true
+    );
+
+    const totalMonto = itemsCache.reduce((acc, item) => {
+        return acc + Number(item.cantidad || 0) * Number(item.productos?.precio || 0);
+    }, 0);
+
+    const fechaIso = new Date().toISOString();
+
+    try {
+        // 1. Insertar en 'pedidos'
+        const { data: pedidoCreado, error: errorPedido } = await supabase
+            .from('pedidos')
+            .insert([{
+                id_usuario: user.id,
+                id_direccion: null,
+                fecha: fechaIso,
+                total: totalMonto,
+                estado: 'Pendiente'
+            }])
+            .select('id_pedido')
+            .single();
+
+        if (errorPedido) throw errorPedido;
+
+        const idPedido = pedidoCreado.id_pedido;
+
+        // 2. Insertar líneas en 'detalle_pedido' y descontar stock en 'productos'
+        for (const item of itemsCache) {
+            const cant = Number(item.cantidad || 1);
+            const precioUnit = Number(item.productos?.precio || 0);
+            const stockActual = Number(item.productos?.stock ?? 0);
+            const nuevoStock = Math.max(0, stockActual - cant);
+
+            const { error: errorDetalle } = await supabase
+                .from('detalle_pedido')
+                .insert([{
+                    id_pedido: idPedido,
+                    id_producto: item.id_producto,
+                    cantidad: cant,
+                    precio_unitario: precioUnit
+                }]);
+
+            if (errorDetalle) throw errorDetalle;
+
+            const { error: errorStock } = await supabase
+                .from('productos')
+                .update({ stock: nuevoStock })
+                .eq('id_producto', item.id_producto);
+
+            if (errorStock) throw errorStock;
+        }
+
+        // 3. Limpiar ítems del carrito y marcar 'carrito' como convertido
+        const { error: errorBorrarItems } = await supabase
+            .from('item_carrito')
+            .delete()
+            .eq('id_carrito', carritoActualId);
+
+        if (errorBorrarItems) throw errorBorrarItems;
+
+        const { error: errorCerrarCarrito } = await supabase
+            .from('carrito')
+            .update({ estado: 'convertido', fecha_actualizacion: fechaIso })
+            .eq('id_carrito', carritoActualId);
+
+        if (errorCerrarCarrito) throw errorCerrarCarrito;
+
+        // 4. Descargar comprobante PDF
+        generarComprobantePdf({
+            idPedido,
+            fechaIso,
+            items: itemsCache,
+            totalMonto,
+            notaEntrega: datosEntrega.notaEntrega,
+            correoUsuario: user.email
+        });
+
+        procesandoCompra = false;
+        carritoActualId = null;
+        itemsCache = [];
+        renderizarCarritoVacio('¡Gracias por tu pedido! Tu comprobante PDF se descargó.');
+
+        await Swal.fire({
+            icon: 'success',
+            title: `Pedido #${idPedido} registrado`,
+            text: 'Se generó tu comprobante PDF y se actualizó el inventario.',
+            confirmButtonColor: '#ff66c4'
+        });
+    } catch (error) {
+        procesandoCompra = false;
+        console.error('Error al finalizar compra:', error.message);
+        renderizarItems();
+        Swal.fire('Error', error.message || 'No se pudo completar el pedido.', 'error');
+    }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     await cargarCarrito();
 
@@ -471,13 +501,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const btnFinalizar = document.getElementById('btnFinalizarCompra');
     if (btnFinalizar) {
-        btnFinalizar.addEventListener('click', () => {
-            Swal.fire({
-                icon: 'info',
-                title: 'Siguiente paso: Checkout y Pedidos',
-                text: 'Aquí conectaremos el registro en pedidos, detalle_pedidos y el descuento de stock.',
-                confirmButtonColor: '#ff66c4'
-            });
-        });
+        btnFinalizar.addEventListener('click', procesarFinalizarCompra);
     }
 });
