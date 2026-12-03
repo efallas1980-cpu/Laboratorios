@@ -4,16 +4,9 @@ const SUPABASE_URL = "https://ypnkyhjuiaubmpfzprlh.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlwbmt5aGp1aWF1Ym1wZnpwcmxoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2MjA4OTEsImV4cCI6MjEwODE5Njg5MX0.YpZABNNXWf700SVkaeeVaXw8pf-giw9ZV4sIjmgZB3A";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-const CATEGORIAS = {
-    1: 'Deportes 🎾',
-    2: 'Calzado 👟',
-    3: 'Accesorios 🕶️',
-    4: 'Regalos 🎁',
-    5: 'Maquillaje 💄'
-};
-
 const BUCKET_PRODUCTOS = 'productos';
 let inventarioCache = [];
+let categoriasCache = [];
 
 function formatearColones(monto) {
     return new Intl.NumberFormat('es-CR', {
@@ -34,8 +27,203 @@ function escapeHtml(text) {
 }
 
 function obtenerNombreCategoria(idCategoria) {
-    const numId = Number(idCategoria);
-    return CATEGORIAS[numId] || 'Sin categoría';
+    if (!idCategoria) return 'Sin categoría';
+    const cat = categoriasCache.find(c => Number(c.id_categoria) === Number(idCategoria));
+    if (!cat) return `Categoría #${idCategoria}`;
+    return cat.activo === false ? `${cat.nombre} (Inactiva)` : cat.nombre;
+}
+
+function poblarSelectCategorias(idSeleccionado = '') {
+    const select = document.getElementById('categoriaProd');
+    if (!select) return;
+
+    const activas = categoriasCache.filter(c => c.activo !== false);
+
+    if (activas.length === 0) {
+        select.innerHTML = '<option value="" selected disabled>No hay categorías activas</option>';
+        return;
+    }
+
+    select.innerHTML = '<option value="" selected disabled>Selecciona una categoría...</option>';
+    activas.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = String(cat.id_categoria);
+        opt.textContent = cat.nombre;
+        if (idSeleccionado && Number(idSeleccionado) === Number(cat.id_categoria)) {
+            opt.selected = true;
+        }
+        select.appendChild(opt);
+    });
+}
+
+function renderizarTablaCategorias() {
+    const tbody = document.getElementById('tablaCategoriasBody');
+    if (!tbody) return;
+
+    if (!categoriasCache || categoriasCache.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No hay categorías registradas.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = categoriasCache.map(cat => {
+        const estaActiva = cat.activo !== false;
+        return `
+            <tr>
+                <td class="fw-semibold">#${escapeHtml(cat.id_categoria)}</td>
+                <td class="fw-semibold">${escapeHtml(cat.nombre)}</td>
+                <td><small class="text-muted">${escapeHtml(cat.descripcion || '—')}</small></td>
+                <td>
+                    <span class="badge ${estaActiva ? 'bg-success' : 'bg-secondary'}">
+                        ${estaActiva ? 'Activa' : 'Inactiva'}
+                    </span>
+                </td>
+                <td>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Acciones de categoría">
+                        <button type="button" class="btn btn-outline-primary btn-editar-cat" data-id="${cat.id_categoria}" title="Editar categoría">
+                            <i class="bi bi-pencil"></i>
+                        </button>
+                        <button type="button" class="btn ${estaActiva ? 'btn-outline-warning' : 'btn-outline-success'} btn-toggle-cat" data-id="${cat.id_categoria}" title="${estaActiva ? 'Desactivar categoría' : 'Activar categoría'}">
+                            <i class="bi ${estaActiva ? 'bi-eye-slash' : 'bi-eye'}"></i>
+                        </button>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+async function cargarCategorias(idSeleccionado = '') {
+    const tbody = document.getElementById('tablaCategoriasBody');
+    const { data, error } = await supabase
+        .from('categorias')
+        .select('id_categoria, nombre, descripcion, activo')
+        .order('id_categoria', { ascending: true });
+
+    if (error) {
+        console.error('Error al cargar categorías:', error.message);
+        categoriasCache = [];
+        poblarSelectCategorias(idSeleccionado);
+        if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger py-3">Error al cargar categorías.</td></tr>';
+        }
+        return;
+    }
+
+    categoriasCache = data || [];
+    poblarSelectCategorias(idSeleccionado);
+    renderizarTablaCategorias();
+}
+
+function abrirModalCategoria(cat = null) {
+    const modalEl = document.getElementById('modalNuevaCategoria');
+    const tituloEl = document.getElementById('tituloModalCategoria');
+    const idInput = document.getElementById('idCategoriaEdit');
+    const nombreInput = document.getElementById('nombreCategoria');
+    const descInput = document.getElementById('descripcionCategoria');
+    const activaInput = document.getElementById('activaCategoria');
+
+    if (cat) {
+        if (tituloEl) tituloEl.textContent = 'Editar Categoría';
+        if (idInput) idInput.value = String(cat.id_categoria);
+        if (nombreInput) nombreInput.value = cat.nombre || '';
+        if (descInput) descInput.value = cat.descripcion || '';
+        if (activaInput) activaInput.checked = cat.activo !== false;
+    } else {
+        if (tituloEl) tituloEl.textContent = 'Nueva Categoría';
+        if (idInput) idInput.value = '';
+        if (nombreInput) nombreInput.value = '';
+        if (descInput) descInput.value = '';
+        if (activaInput) activaInput.checked = true;
+    }
+
+    if (modalEl && window.bootstrap) {
+        const instancia = window.bootstrap.Modal.getOrCreateInstance(modalEl);
+        instancia.show();
+    }
+}
+
+async function guardarCategoria(e) {
+    e.preventDefault();
+
+    const idEdit = document.getElementById('idCategoriaEdit').value.trim();
+    const nombre = document.getElementById('nombreCategoria').value.trim();
+    const descripcion = document.getElementById('descripcionCategoria').value.trim();
+    const activo = Boolean(document.getElementById('activaCategoria').checked);
+
+    if (!nombre) {
+        Swal.fire('Nombre requerido', 'Ingresa un nombre para la categoría.', 'warning');
+        return;
+    }
+
+    const payload = {
+        nombre,
+        descripcion: descripcion || null,
+        activo
+    };
+
+    try {
+        let idGuardado = idEdit ? Number(idEdit) : null;
+
+        if (idGuardado) {
+            const { error } = await supabase
+                .from('categorias')
+                .update(payload)
+                .eq('id_categoria', idGuardado);
+
+            if (error) throw error;
+        } else {
+            const { data: creada, error } = await supabase
+                .from('categorias')
+                .insert([payload])
+                .select('id_categoria')
+                .single();
+
+            if (error) throw error;
+            idGuardado = creada?.id_categoria || '';
+        }
+
+        const modalEl = document.getElementById('modalNuevaCategoria');
+        if (modalEl && window.bootstrap) {
+            const instancia = window.bootstrap.Modal.getInstance(modalEl);
+            if (instancia) instancia.hide();
+        }
+
+        await cargarCategorias(activo ? idGuardado : '');
+        await cargarProductos();
+
+        await Swal.fire({
+            icon: 'success',
+            title: 'Guardado',
+            text: idEdit ? 'Categoría actualizada correctamente.' : 'Categoría creada correctamente.',
+            timer: 1400,
+            showConfirmButton: false
+        });
+    } catch (error) {
+        console.error('Error al guardar categoría:', error.message);
+        Swal.fire('Error', error.message || 'No se pudo guardar la categoría.', 'error');
+    }
+}
+
+async function alternarEstadoCategoria(idCategoria) {
+    const cat = categoriasCache.find(c => Number(c.id_categoria) === Number(idCategoria));
+    if (!cat) return;
+
+    const nuevoEstado = !(cat.activo !== false);
+
+    const { error } = await supabase
+        .from('categorias')
+        .update({ activo: nuevoEstado })
+        .eq('id_categoria', idCategoria);
+
+    if (error) {
+        console.error('Error al cambiar estado de categoría:', error.message);
+        Swal.fire('Error', 'No se pudo cambiar el estado de la categoría.', 'error');
+        return;
+    }
+
+    const selectActual = document.getElementById('categoriaProd')?.value || '';
+    await cargarCategorias(selectActual);
+    await cargarProductos();
 }
 
 async function verificarAccesoAdmin() {
@@ -171,6 +359,9 @@ async function editarProductoModal(idProducto) {
     if (!prod) return;
 
     const catActual = prod.id_categoria ? Number(prod.id_categoria) : '';
+    const opcionesCat = categoriasCache
+        .map(cat => `<option value="${cat.id_categoria}" ${Number(catActual) === Number(cat.id_categoria) ? 'selected' : ''}>${escapeHtml(cat.nombre)}${cat.activo === false ? ' (Inactiva)' : ''}</option>`)
+        .join('');
 
     const { value: formValues } = await Swal.fire({
         title: 'Editar Producto',
@@ -193,11 +384,7 @@ async function editarProductoModal(idProducto) {
                 <label class="form-label fw-semibold mb-1" for="swalCategoria">Categoría</label>
                 <select id="swalCategoria" class="form-select mb-3">
                     <option value="">Sin categoría</option>
-                    <option value="1" ${catActual === 1 ? 'selected' : ''}>Deportes 🎾</option>
-                    <option value="2" ${catActual === 2 ? 'selected' : ''}>Calzado 👟</option>
-                    <option value="3" ${catActual === 3 ? 'selected' : ''}>Accesorios 🕶️</option>
-                    <option value="4" ${catActual === 4 ? 'selected' : ''}>Regalos 🎁</option>
-                    <option value="5" ${catActual === 5 ? 'selected' : ''}>Maquillaje 💄</option>
+                    ${opcionesCat}
                 </select>
 
                 <label class="form-label fw-semibold mb-1" for="swalDescripcion">Descripción</label>
@@ -320,7 +507,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     const autorizado = await verificarAccesoAdmin();
     if (!autorizado) return;
 
+    await cargarCategorias();
     await cargarProductos();
+
+    const modalCatEl = document.getElementById('modalNuevaCategoria');
+    if (modalCatEl) {
+        modalCatEl.addEventListener('show.bs.modal', (e) => {
+            const trigger = e.relatedTarget;
+            if (trigger && trigger.closest('#tablaCategoriasBody')) return;
+            abrirModalCategoria(null);
+        });
+    }
+
+    const categoriaForm = document.getElementById('categoriaForm');
+    if (categoriaForm) {
+        categoriaForm.addEventListener('submit', guardarCategoria);
+    }
+
+    const tbodyCategorias = document.getElementById('tablaCategoriasBody');
+    if (tbodyCategorias) {
+        tbodyCategorias.addEventListener('click', (e) => {
+            const btnEditar = e.target.closest('.btn-editar-cat');
+            if (btnEditar) {
+                const idCat = Number(btnEditar.dataset.id);
+                const cat = categoriasCache.find(c => Number(c.id_categoria) === idCat);
+                if (cat) abrirModalCategoria(cat);
+                return;
+            }
+
+            const btnToggle = e.target.closest('.btn-toggle-cat');
+            if (btnToggle) {
+                const idCat = Number(btnToggle.dataset.id);
+                if (!Number.isNaN(idCat)) {
+                    alternarEstadoCategoria(idCat);
+                }
+            }
+        });
+    }
 
     const form = document.getElementById('productoForm');
     if (form) {
@@ -372,8 +595,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 if (dbError) throw dbError;
 
+                const catGuardada = String(id_categoria);
                 form.reset();
                 document.getElementById('stockProd').value = '1';
+                poblarSelectCategorias(catGuardada);
 
                 await Swal.fire('¡Listo!', 'El producto se guardó correctamente.', 'success');
                 await cargarProductos();
