@@ -4,14 +4,7 @@ const SUPABASE_URL = "https://ypnkyhjuiaubmpfzprlh.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlwbmt5aGp1aWF1Ym1wZnpwcmxoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2MjA4OTEsImV4cCI6MjEwODE5Njg5MX0.YpZABNNXWf700SVkaeeVaXw8pf-giw9ZV4sIjmgZB3A";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-const CATEGORIAS_TIENDA = [
-    { id: 1, nombre: 'Deportes 🎾' },
-    { id: 2, nombre: 'Calzado 👟' },
-    { id: 3, nombre: 'Accesorios 🕶️' },
-    { id: 4, nombre: 'Regalos 🎁' },
-    { id: 5, nombre: 'Maquillaje 💄' }
-];
-
+let categoriasCache = [];
 let productosCache = [];
 let categoriaSeleccionada = 'all';
 
@@ -71,6 +64,47 @@ async function actualizarContadorCarrito() {
     badge.textContent = String(totalUnidades);
 }
 
+function renderizarBarraCategorias() {
+    const barra = document.getElementById('barraCategorias');
+    if (!barra) return;
+
+    if (!categoriasCache || categoriasCache.length === 0) {
+        barra.innerHTML = '<div class="col-12"><p class="text-muted small py-2 mb-0">No hay categorías activas.</p></div>';
+        return;
+    }
+
+    barra.innerHTML = categoriasCache.map((cat, idx) => {
+        const esUltimaImpar = (categoriasCache.length % 2 !== 0) && (idx === categoriasCache.length - 1);
+        const colClass = esUltimaImpar ? 'col-12 col-md' : 'col-6 col-md';
+        const activa = String(categoriaSeleccionada) === String(cat.id_categoria);
+
+        return `
+            <div class="${colClass}">
+                <button type="button" class="btn ${activa ? 'btn-dark active' : 'btn-outline-dark'} w-100 py-3 btn-filtro-cat" data-categoria="${escapeHtml(cat.id_categoria)}">
+                    ${escapeHtml(cat.nombre)}
+                </button>
+            </div>
+        `;
+    }).join('');
+}
+
+async function cargarCategoriasDesdeSupabase() {
+    const { data, error } = await supabase
+        .from('categorias')
+        .select('id_categoria, nombre, descripcion, activo')
+        .eq('activo', true)
+        .order('id_categoria', { ascending: true });
+
+    if (error) {
+        console.error('Error al cargar categorías:', error.message);
+        categoriasCache = [];
+    } else {
+        categoriasCache = data || [];
+    }
+
+    renderizarBarraCategorias();
+}
+
 function renderizarTarjetaProducto(prod) {
     const imgUrl = prod.imagen_url || 'logo.jpeg';
     const precioFmt = formatearColones(prod.precio);
@@ -114,19 +148,20 @@ function renderizarCatalogo() {
     if (categoriaSeleccionada === 'all') {
         if (titulo) titulo.textContent = 'Catálogo Disponible';
 
-        CATEGORIAS_TIENDA.forEach(cat => {
-            const items = productosCache.filter(p => Number(p.id_categoria) === cat.id);
+        categoriasCache.forEach(cat => {
+            const items = productosCache.filter(p => Number(p.id_categoria) === Number(cat.id_categoria));
             if (items.length > 0) {
                 htmlFinal += `
                     <div class="col-12 mt-4">
-                        <h4 class="fw-bold text-dey-blue border-bottom pb-2 mb-3">${cat.nombre}</h4>
+                        <h4 class="fw-bold text-dey-blue border-bottom pb-2 mb-3">${escapeHtml(cat.nombre)}</h4>
                     </div>
                     ${items.map(renderizarTarjetaProducto).join('')}
                 `;
             }
         });
 
-        const sinCategoria = productosCache.filter(p => !p.id_categoria);
+        const idsConocidos = new Set(categoriasCache.map(c => Number(c.id_categoria)));
+        const sinCategoria = productosCache.filter(p => !p.id_categoria || !idsConocidos.has(Number(p.id_categoria)));
         if (sinCategoria.length > 0) {
             htmlFinal += `
                 <div class="col-12 mt-4">
@@ -137,7 +172,7 @@ function renderizarCatalogo() {
         }
     } else {
         const idCatNum = Number(categoriaSeleccionada);
-        const infoCat = CATEGORIAS_TIENDA.find(c => c.id === idCatNum);
+        const infoCat = categoriasCache.find(c => Number(c.id_categoria) === idCatNum);
         const nombreCat = infoCat ? infoCat.nombre : 'Categoría';
 
         if (titulo) titulo.textContent = `Categoría: ${nombreCat}`;
@@ -178,20 +213,24 @@ async function cargarProductosDesdeSupabase() {
     renderizarCatalogo();
 }
 
-function inicializarFiltrosCategoria() {
+function sincronizarEstadoBotonesFiltro(valorActivo) {
     const botones = document.querySelectorAll('.btn-filtro-cat');
     botones.forEach(btn => {
-        btn.addEventListener('click', () => {
-            botones.forEach(b => {
-                b.classList.remove('btn-dark', 'active');
-                b.classList.add('btn-outline-dark');
-            });
-            btn.classList.remove('btn-outline-dark');
-            btn.classList.add('btn-dark', 'active');
+        const esActivo = String(btn.dataset.categoria) === String(valorActivo);
+        btn.classList.toggle('btn-dark', esActivo);
+        btn.classList.toggle('active', esActivo);
+        btn.classList.toggle('btn-outline-dark', !esActivo);
+    });
+}
 
-            categoriaSeleccionada = btn.dataset.categoria || 'all';
-            renderizarCatalogo();
-        });
+function inicializarFiltrosCategoria() {
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-filtro-cat');
+        if (!btn) return;
+
+        categoriaSeleccionada = btn.dataset.categoria || 'all';
+        sincronizarEstadoBotonesFiltro(categoriaSeleccionada);
+        renderizarCatalogo();
     });
 }
 
@@ -332,6 +371,7 @@ async function manejarAgregarAlCarrito(idProducto) {
 document.addEventListener('DOMContentLoaded', async () => {
     inicializarFiltrosCategoria();
     await actualizarContadorCarrito();
+    await cargarCategoriasDesdeSupabase();
     await cargarProductosDesdeSupabase();
 
     const contenedor = document.getElementById('catalogoProductos');

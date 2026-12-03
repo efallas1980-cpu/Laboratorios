@@ -39,7 +39,7 @@ async function verificarSesionNavbar() {
             window.location.reload(); // Recarga la página para actualizar el menú
         });
     } else {
-        // 3. Si NO hay sesión, mostramos los enlaces predeterminados
+        // 3. Si NO hay sesión,  enlaces predeterminados
         navAuthArea.innerHTML = `
             <li class="nav-item"><a class="nav-link" href="login.html">Iniciar Sesión</a></li>
             <li class="nav-item"><a class="nav-link" href="registro.html">Registrarse</a></li>
