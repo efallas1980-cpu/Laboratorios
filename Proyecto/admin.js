@@ -61,7 +61,7 @@ function renderizarTablaCategorias() {
     if (!tbody) return;
 
     if (!categoriasCache || categoriasCache.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No hay categorías registradas.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No hay categorías registradas.</td></tr>';
         return;
     }
 
@@ -71,7 +71,6 @@ function renderizarTablaCategorias() {
             <tr>
                 <td class="fw-semibold">#${escapeHtml(cat.id_categoria)}</td>
                 <td class="fw-semibold">${escapeHtml(cat.nombre)}</td>
-                <td><small class="text-muted">${escapeHtml(cat.descripcion || '—')}</small></td>
                 <td>
                     <span class="badge ${estaActiva ? 'bg-success' : 'bg-secondary'}">
                         ${estaActiva ? 'Activa' : 'Inactiva'}
@@ -85,6 +84,9 @@ function renderizarTablaCategorias() {
                         <button type="button" class="btn ${estaActiva ? 'btn-outline-warning' : 'btn-outline-success'} btn-toggle-cat" data-id="${cat.id_categoria}" title="${estaActiva ? 'Desactivar categoría' : 'Activar categoría'}">
                             <i class="bi ${estaActiva ? 'bi-eye-slash' : 'bi-eye'}"></i>
                         </button>
+                        <button type="button" class="btn btn-outline-danger btn-eliminar-cat" data-id="${cat.id_categoria}" title="Eliminar categoría">
+                            <i class="bi bi-trash"></i>
+                        </button>
                     </div>
                 </td>
             </tr>
@@ -96,7 +98,7 @@ async function cargarCategorias(idSeleccionado = '') {
     const tbody = document.getElementById('tablaCategoriasBody');
     const { data, error } = await supabase
         .from('categorias')
-        .select('id_categoria, nombre, descripcion, activo')
+        .select('id_categoria, nombre, activo')
         .order('id_categoria', { ascending: true });
 
     if (error) {
@@ -104,7 +106,7 @@ async function cargarCategorias(idSeleccionado = '') {
         categoriasCache = [];
         poblarSelectCategorias(idSeleccionado);
         if (tbody) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger py-3">Error al cargar categorías.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-danger py-3">Error al cargar categorías.</td></tr>';
         }
         return;
     }
@@ -119,20 +121,17 @@ function abrirModalCategoria(cat = null) {
     const tituloEl = document.getElementById('tituloModalCategoria');
     const idInput = document.getElementById('idCategoriaEdit');
     const nombreInput = document.getElementById('nombreCategoria');
-    const descInput = document.getElementById('descripcionCategoria');
     const activaInput = document.getElementById('activaCategoria');
 
     if (cat) {
         if (tituloEl) tituloEl.textContent = 'Editar Categoría';
         if (idInput) idInput.value = String(cat.id_categoria);
         if (nombreInput) nombreInput.value = cat.nombre || '';
-        if (descInput) descInput.value = cat.descripcion || '';
         if (activaInput) activaInput.checked = cat.activo !== false;
     } else {
         if (tituloEl) tituloEl.textContent = 'Nueva Categoría';
         if (idInput) idInput.value = '';
         if (nombreInput) nombreInput.value = '';
-        if (descInput) descInput.value = '';
         if (activaInput) activaInput.checked = true;
     }
 
@@ -147,7 +146,6 @@ async function guardarCategoria(e) {
 
     const idEdit = document.getElementById('idCategoriaEdit').value.trim();
     const nombre = document.getElementById('nombreCategoria').value.trim();
-    const descripcion = document.getElementById('descripcionCategoria').value.trim();
     const activo = Boolean(document.getElementById('activaCategoria').checked);
 
     if (!nombre) {
@@ -157,7 +155,6 @@ async function guardarCategoria(e) {
 
     const payload = {
         nombre,
-        descripcion: descripcion || null,
         activo
     };
 
@@ -224,6 +221,64 @@ async function alternarEstadoCategoria(idCategoria) {
     const selectActual = document.getElementById('categoriaProd')?.value || '';
     await cargarCategorias(selectActual);
     await cargarProductos();
+}
+
+async function eliminarCategoria(idCategoria) {
+    const cat = categoriasCache.find(c => Number(c.id_categoria) === Number(idCategoria));
+    if (!cat) return;
+
+    const { count, error: countError } = await supabase
+        .from('productos')
+        .select('id_producto', { count: 'exact', head: true })
+        .eq('id_categoria', idCategoria);
+
+    if (countError) {
+        console.error('Error al verificar productos de la categoría:', countError.message);
+        Swal.fire('Error', 'No se pudo verificar si la categoría tiene productos asociados.', 'error');
+        return;
+    }
+
+    if ((count || 0) > 0) {
+        await Swal.fire({
+            icon: 'warning',
+            title: 'Categoría en uso',
+            text: `Esta categoría tiene ${count} producto(s) asignado(s). Desactívala o cambia la categoría de esos productos antes de eliminarla.`,
+            confirmButtonColor: '#ff66c4'
+        });
+        return;
+    }
+
+    const confirmacion = await Swal.fire({
+        title: '¿Eliminar categoría?',
+        text: `Se eliminará "${cat.nombre}" de forma permanente.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Sí, eliminar',
+        cancelButtonText: 'Cancelar'
+    });
+
+    if (!confirmacion.isConfirmed) return;
+
+    const { error } = await supabase
+        .from('categorias')
+        .delete()
+        .eq('id_categoria', idCategoria);
+
+    if (error) {
+        console.error('Error al eliminar categoría:', error.message);
+        Swal.fire('Error', 'No se pudo eliminar la categoría.', 'error');
+        return;
+    }
+
+    const selectActual = document.getElementById('categoriaProd')?.value || '';
+    const nuevoSeleccionado = Number(selectActual) === Number(idCategoria) ? '' : selectActual;
+
+    await cargarCategorias(nuevoSeleccionado);
+    await cargarProductos();
+
+    await Swal.fire('Eliminada', 'La categoría fue eliminada correctamente.', 'success');
 }
 
 async function verificarAccesoAdmin() {
@@ -540,6 +595,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const idCat = Number(btnToggle.dataset.id);
                 if (!Number.isNaN(idCat)) {
                     alternarEstadoCategoria(idCat);
+                }
+                return;
+            }
+
+            const btnEliminar = e.target.closest('.btn-eliminar-cat');
+            if (btnEliminar) {
+                const idCat = Number(btnEliminar.dataset.id);
+                if (!Number.isNaN(idCat)) {
+                    eliminarCategoria(idCat);
                 }
             }
         });
