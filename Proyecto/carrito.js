@@ -284,41 +284,97 @@ async function vaciarCarritoCompleto() {
     await cargarCarrito();
 }
 
-function generarComprobantePdf({ idPedido, fechaIso, items, totalMonto, notaEntrega, correoUsuario }) {
+function generarComprobantePdf({ idPedido, fechaIso, items = [], totalMonto = 0, notaEntrega = '', correoUsuario = '' } = {}) {
     const { jsPDF } = window.jspdf || {};
     if (!jsPDF) return;
 
-    const doc = new jsPDF();
+    const doc = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'letter'
+    });
+
+    const margenIzq = 14;
+    const margenDer = 14;
+    const anchoUtil = doc.internal.pageSize.getWidth() - margenIzq - margenDer;
+    const limiteInferior = doc.internal.pageSize.getHeight() - 20;
+
+    let y = 20;
+
+    function asegurarEspacio(altoRequerido, tamFuente = 11, estilo = 'normal') {
+        if (y + altoRequerido > limiteInferior) {
+            doc.addPage();
+            y = 20;
+            doc.setFont('helvetica', estilo);
+            doc.setFontSize(tamFuente);
+        }
+    }
+
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(18);
-    doc.text('DEY Online Store - Comprobante de Pedido', 14, 20);
+    doc.text('DEY Online Store - Comprobante de Pedido', margenIzq, y);
+    y += 12;
 
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(11);
-    doc.text(`Pedido #: ${idPedido}`, 14, 32);
-    doc.text(`Fecha: ${new Date(fechaIso).toLocaleString('es-CR')}`, 14, 39);
-    if (correoUsuario) doc.text(`Cliente: ${correoUsuario}`, 14, 46);
-    if (notaEntrega) doc.text(`Entrega / Nota: ${notaEntrega}`, 14, 53);
+    doc.text(`Pedido #: ${idPedido}`, margenIzq, y);
+    y += 7;
 
-    let y = notaEntrega ? 66 : 60;
+    doc.text(`Fecha: ${new Date(fechaIso).toLocaleString('es-CR')}`, margenIzq, y);
+    y += 7;
+
+    if (correoUsuario) {
+        doc.text(`Cliente: ${correoUsuario}`, margenIzq, y);
+        y += 7;
+    }
+
+    if (notaEntrega) {
+        const lineasNota = doc.splitTextToSize(`Entrega / Nota: ${notaEntrega}`, anchoUtil);
+        asegurarEspacio(lineasNota.length * 6, 11, 'normal');
+        doc.text(lineasNota, margenIzq, y);
+        y += lineasNota.length * 6 + 2;
+    }
+
+    y += 4;
+    asegurarEspacio(14, 11, 'bold');
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
-    doc.text('Detalle de productos:', 14, y);
-    y += 8;
+    doc.text('Detalle de productos:', margenIzq, y);
+    y += 7;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10.5);
 
     items.forEach(item => {
         const nombre = item.productos?.nombre || 'Producto';
         const cant = Number(item.cantidad || 1);
         const precio = Number(item.productos?.precio || 0);
         const subtotal = cant * precio;
-        doc.text(`- ${nombre} x${cant} (${formatearColones(precio)} c/u) = ${formatearColones(subtotal)}`, 14, y);
-        y += 7;
+        const lineaTexto = `- ${nombre} x${cant} (${formatearColones(precio)} c/u) = ${formatearColones(subtotal)}`;
+
+        const lineasItem = doc.splitTextToSize(lineaTexto, anchoUtil);
+        const altoItem = lineasItem.length * 5.5 + 2;
+
+        asegurarEspacio(altoItem, 10.5, 'normal');
+        doc.text(lineasItem, margenIzq, y);
+        y += altoItem;
     });
 
     y += 4;
+    asegurarEspacio(18, 13, 'bold');
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
-    doc.text(`Total: ${formatearColones(totalMonto)}`, 14, y);
+    doc.text(`Total: ${formatearColones(totalMonto)}`, margenIzq, y);
+    y += 10;
 
-    y += 12;
+    asegurarEspacio(12, 9, 'italic');
+    doc.setFont('helvetica', 'italic');
     doc.setFontSize(9);
-    doc.text('Proyecto académico sin cobro en línea. Pedido sujeto a coordinación con la tienda.', 14, y);
+    const notaPie = doc.splitTextToSize(
+        'Proyecto académico sin cobro en línea. Pedido sujeto a coordinación con la tienda.',
+        anchoUtil
+    );
+    doc.text(notaPie, margenIzq, y);
 
     doc.save(`comprobante_pedido_${idPedido}.pdf`);
 }
