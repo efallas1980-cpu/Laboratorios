@@ -284,7 +284,24 @@ async function vaciarCarritoCompleto() {
     await cargarCarrito();
 }
 
-function generarComprobantePdf({ idPedido, fechaIso, items = [], totalMonto = 0, notaEntrega = '', correoUsuario = '' } = {}) {
+function cargarImagenBase64(ruta) {
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth || img.width;
+            canvas.height = img.naturalHeight || img.height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            resolve(canvas.toDataURL('image/jpeg', 0.9));
+        };
+        img.onerror = () => resolve(null);
+        img.src = ruta;
+    });
+}
+
+async function generarComprobantePdf({ idPedido, fechaIso, items = [], totalMonto = 0, notaEntrega = '', correoUsuario = '' } = {}) {
     const { jsPDF } = window.jspdf || {};
     if (!jsPDF) return;
 
@@ -299,7 +316,7 @@ function generarComprobantePdf({ idPedido, fechaIso, items = [], totalMonto = 0,
     const anchoUtil = doc.internal.pageSize.getWidth() - margenIzq - margenDer;
     const limiteInferior = doc.internal.pageSize.getHeight() - 20;
 
-    let y = 20;
+    let y = 16;
 
     function asegurarEspacio(altoRequerido, tamFuente = 11, estilo = 'normal') {
         if (y + altoRequerido > limiteInferior) {
@@ -310,10 +327,29 @@ function generarComprobantePdf({ idPedido, fechaIso, items = [], totalMonto = 0,
         }
     }
 
+    const logoBase64 = await cargarImagenBase64('logo.jpeg');
+    let xTitulo = margenIzq;
+
+    if (logoBase64) {
+        const anchoLogo = 22;
+        const altoLogo = 22;
+        doc.addImage(logoBase64, 'JPEG', margenIzq, y, anchoLogo, altoLogo);
+        xTitulo = margenIzq + anchoLogo + 6;
+    }
+
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(18);
-    doc.text('DEY Online Store - Comprobante de Pedido', margenIzq, y);
-    y += 12;
+    doc.setFontSize(17);
+    doc.text('DEY Online Store', xTitulo, y + 9);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(12);
+    doc.text('Comprobante de Pedido', xTitulo, y + 16);
+
+    y += logoBase64 ? 28 : 22;
+
+    doc.setDrawColor(200);
+    doc.line(margenIzq, y, doc.internal.pageSize.getWidth() - margenDer, y);
+    y += 8;
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(11);
@@ -371,7 +407,7 @@ function generarComprobantePdf({ idPedido, fechaIso, items = [], totalMonto = 0,
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(9);
     const notaPie = doc.splitTextToSize(
-        'Proyecto académico sin cobro en línea. Pedido sujeto a coordinación con la tienda.',
+        'Tienda sin cobro en línea. Pedido sujeto a coordinación con la tienda.',
         anchoUtil
     );
     doc.text(notaPie, margenIzq, y);
@@ -388,7 +424,6 @@ async function procesarFinalizarCompra() {
         return;
     }
 
-    // Validar stock antes de confirmar
     for (const item of itemsCache) {
         const cant = Number(item.cantidad || 1);
         const stockActual = Number(item.productos?.stock ?? 0);
@@ -437,7 +472,6 @@ async function procesarFinalizarCompra() {
     const fechaIso = new Date().toISOString();
 
     try {
-        // 1. Insertar en 'pedidos'
         const { data: pedidoCreado, error: errorPedido } = await supabase
             .from('pedidos')
             .insert([{
@@ -454,7 +488,6 @@ async function procesarFinalizarCompra() {
 
         const idPedido = pedidoCreado.id_pedido;
 
-        // 2. Insertar líneas en 'detalle_pedido' y descontar stock en 'productos'
         for (const item of itemsCache) {
             const cant = Number(item.cantidad || 1);
             const precioUnit = Number(item.productos?.precio || 0);
@@ -480,7 +513,6 @@ async function procesarFinalizarCompra() {
             if (errorStock) throw errorStock;
         }
 
-        // 3. Limpiar ítems del carrito y marcar 'carrito' como convertido
         const { error: errorBorrarItems } = await supabase
             .from('item_carrito')
             .delete()
@@ -495,8 +527,7 @@ async function procesarFinalizarCompra() {
 
         if (errorCerrarCarrito) throw errorCerrarCarrito;
 
-        // 4. Descargar comprobante PDF
-        generarComprobantePdf({
+        await generarComprobantePdf({
             idPedido,
             fechaIso,
             items: itemsCache,
