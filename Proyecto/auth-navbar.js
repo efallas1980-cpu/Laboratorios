@@ -8,10 +8,10 @@ async function verificarSesionNavbar() {
     const navAuthArea = document.getElementById('navAuthArea');
     if (!navAuthArea) return;
 
-    // 1. Obtener usuario actual en sesión
+    // 1. Obtener usuario actual en sesion
     const { data: { user } } = await supabase.auth.getUser();
 
-    // 2. Si hay un usuario logueado, consultamos su perfil y pintamos el menú de usuario
+    // 2. Si hay un usuario logueado, consultamos su perfil y pintamos el menu de usuario
     if (user) {
         const { data: perfil } = await supabase
             .from('usuarios')
@@ -33,13 +33,13 @@ async function verificarSesionNavbar() {
             </li>
         `;
 
-        // Asignar evento al botón de cerrar sesión
+        // Asignar evento al botón de cerrar sesion
         document.getElementById('btnCerrarSesion').addEventListener('click', async () => {
             await supabase.auth.signOut();
-            window.location.reload(); // Recarga la página para actualizar el menú
+            window.location.reload(); // Recarga la pagina para actualizar el menu
         });
     } else {
-        // 3. Si NO hay sesión,  enlaces predeterminados
+        // 3. Si NO hay sesion,  enlaces predeterminados
         navAuthArea.innerHTML = `
             <li class="nav-item"><a class="nav-link" href="login.html">Iniciar Sesión</a></li>
             <li class="nav-item"><a class="nav-link" href="registro.html">Registrarse</a></li>

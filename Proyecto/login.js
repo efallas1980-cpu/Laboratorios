@@ -23,7 +23,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
     }
 
     try {
-        // Autenticación nativa recomendada por Supabase
+        // Autenticacion nativa recomendada por Supabase
         const { data, error } = await supabase.auth.signInWithPassword({
             email: email,
             password: password,
@@ -40,7 +40,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
             timer: 2000,
             showConfirmButton: false
         }).then(() => {
-            // Redirigir al usuario a la página principal o panel
+            // Redirigir al usuario a la pagina principal o panel
             window.location.href = 'index.html';
         });
 
@@ -48,7 +48,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
         console.error('Error detallado en login:', error);
         Swal.fire({
             title: 'Error de Acceso',
-            text: error.message, // <-- mostrar el mensaje exacto que envía Supabase
+            text: error.message, // <-- mostrar el mensaje exacto que envia Supabase
             icon: 'error',
             confirmButtonColor: '#ff66c4'
         });

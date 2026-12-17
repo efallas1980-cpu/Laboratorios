@@ -21,7 +21,7 @@
     letter-spacing: 1px;
 }
 
-/* Botón Rosa */
+/* Boton Rosa */
 .btn-dey-pink {
     background-color: var(--dey-pink);
     color: white;
@@ -33,7 +33,7 @@
     color: white;
 }
 
-/* Botón delineado */
+/* Boton delineado */
 .btn-outline-dey-pink {
     color: var(--dey-pink);
     border-color: var(--dey-pink);
