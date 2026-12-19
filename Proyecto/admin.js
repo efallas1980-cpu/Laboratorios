@@ -823,4 +823,93 @@ document.addEventListener('DOMContentLoaded', async () => {
             const nombre = document.getElementById('nombreProd').value.trim();
             const precio = parseFloat(document.getElementById('precioProd').value);
             const stock = parseInt(document.getElementById('stockProd').value, 10);
-            const catSelect = document.get
+            const catSelect = document.getElementById('categoriaProd');
+            const id_categoria = catSelect && catSelect.value ? parseInt(catSelect.value, 10) : null;
+            const archivo = document.getElementById('imagenProd').files[0];
+            const descripcion = document.getElementById('descripcionProd').value.trim();
+
+            if (!nombre || Number.isNaN(precio) || precio < 0 || Number.isNaN(stock) || stock < 0 || !archivo) {
+                Swal.fire('Datos incompletos', 'Revisa el nombre, precio, stock e imagen del producto.', 'warning');
+                return;
+            }
+
+            if (!id_categoria) {
+                Swal.fire('Categoría requerida', 'Selecciona una categoría para el producto.', 'warning');
+                return;
+            }
+
+            const btnSubmit = form.querySelector('button[type="submit"]');
+            if (btnSubmit) btnSubmit.disabled = true;
+
+            try {
+                Swal.fire({
+                    title: 'Guardando producto...',
+                    text: 'Subiendo imagen y registrando en la base de datos.',
+                    allowOutsideClick: false,
+                    didOpen: () => Swal.showLoading()
+                });
+
+                const imagen_url = await subirImagenProducto(archivo);
+
+                const { error: dbError } = await supabase
+                    .from('productos')
+                    .insert([{
+                        nombre,
+                        precio,
+                        stock,
+                        id_categoria,
+                        imagen_url,
+                        descripcion: descripcion || null,
+                        activo: true
+                    }]);
+
+                if (dbError) throw dbError;
+
+                const catGuardada = String(id_categoria);
+                form.reset();
+                document.getElementById('stockProd').value = '1';
+                poblarSelectCategorias(catGuardada);
+
+                await Swal.fire('¡Listo!', 'El producto se guardó correctamente.', 'success');
+                await cargarProductos();
+            } catch (error) {
+                console.error('Error al guardar producto:', error.message);
+                Swal.fire('Error', error.message || 'No se pudo guardar el producto.', 'error');
+            } finally {
+                if (btnSubmit) btnSubmit.disabled = false;
+            }
+        });
+    }
+
+    const tbody = document.getElementById('tablaProductosBody');
+    if (tbody) {
+        tbody.addEventListener('click', (e) => {
+            const btnDelta = e.target.closest('.btn-stock-delta');
+            if (btnDelta) {
+                const idProd = Number(btnDelta.dataset.id);
+                const delta = Number(btnDelta.dataset.delta);
+                if (!Number.isNaN(idProd) && !Number.isNaN(delta)) {
+                    ajustarStockProducto(idProd, delta);
+                }
+                return;
+            }
+
+            const btnEditar = e.target.closest('.btn-editar-prod');
+            if (btnEditar) {
+                const idProd = Number(btnEditar.dataset.id);
+                if (!Number.isNaN(idProd)) {
+                    editarProductoModal(idProd);
+                }
+                return;
+            }
+
+            const btnEliminar = e.target.closest('.btn-eliminar-prod');
+            if (btnEliminar) {
+                const idProd = Number(btnEliminar.dataset.id);
+                if (!Number.isNaN(idProd)) {
+                    eliminarProducto(idProd);
+                }
+            }
+        });
+    }
+});

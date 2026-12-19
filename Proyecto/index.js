@@ -6,15 +6,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 let categoriasCache = [];
 let productosCache = [];
-let categoriaSeleccionada = 'all';
-
-function formatearColones(monto) {
-    return new Intl.NumberFormat('es-CR', {
-        style: 'currency',
-        currency: 'CRC',
-        minimumFractionDigits: 0
-    }).format(Number(monto) || 0);
-}
+let categoriaActiva = 'all';
 
 function escapeHtml(text) {
     if (!text) return '';
@@ -26,186 +18,101 @@ function escapeHtml(text) {
         .replace(/'/g, "&#039;");
 }
 
-async function actualizarContadorCarrito() {
+function formatearColones(monto) {
+    return new Intl.NumberFormat('es-CR', {
+        style: 'currency',
+        currency: 'CRC',
+        minimumFractionDigits: 0
+    }).format(Number(monto) || 0);
+}
+
+function actualizarContadorCarrito() {
     const badge = document.getElementById('contadorCarrito');
     if (!badge) return;
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
+    try {
+        const carrito = JSON.parse(localStorage.getItem('carritoDEY') || '[]');
+        const total = carrito.reduce((acc, item) => acc + (Number(item.cantidad) || 1), 0);
+        badge.textContent = String(total);
+    } catch {
         badge.textContent = '0';
+    }
+}
+
+async function cargarCategorias() {
+    const contenedor = document.getElementById('barraCategorias');
+    if (!contenedor) return;
+
+    const { data, error } = await supabase
+        .from('categorias')
+        .select('id_categoria, nombre, imagen_url, activo')
+        .neq('activo', false)
+        .order('id_categoria', { ascending: true });
+
+    if (error) {
+        console.error('Error cargando categorías:', error.message);
+        contenedor.innerHTML = '<div class="col-12"><p class="text-danger small py-2 mb-0">Error al cargar categorías.</p></div>';
         return;
     }
 
-    const { data: carritoActivo, error: errorCarrito } = await supabase
-        .from('carrito')
-        .select('id_carrito')
-        .eq('id_usuario', user.id)
-        .eq('estado', 'activo')
-        .order('id_carrito', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-    if (errorCarrito || !carritoActivo) {
-        badge.textContent = '0';
-        return;
-    }
-
-    const { data: items, error: errorItems } = await supabase
-        .from('item_carrito')
-        .select('cantidad')
-        .eq('id_carrito', carritoActivo.id_carrito);
-
-    if (errorItems) {
-        badge.textContent = '0';
-        return;
-    }
-
-    const totalUnidades = (items || []).reduce((acc, item) => acc + Number(item.cantidad || 0), 0);
-    badge.textContent = String(totalUnidades);
+    categoriasCache = data || [];
+    renderizarBarraCategorias();
 }
 
 function renderizarBarraCategorias() {
-    const barra = document.getElementById('barraCategorias');
-    if (!barra) return;
+    const contenedor = document.getElementById('barraCategorias');
+    if (!contenedor) return;
 
-    if (!categoriasCache || categoriasCache.length === 0) {
-        barra.innerHTML = '<div class="col-12"><p class="text-muted small py-2 mb-0">No hay categorías activas.</p></div>';
+    const btnTodas = document.querySelector('.btn-filtro-cat[data-categoria="all"]');
+    if (btnTodas) {
+        const esTodas = categoriaActiva === 'all';
+        btnTodas.classList.toggle('active', esTodas);
+        btnTodas.classList.toggle('btn-dark', esTodas);
+        btnTodas.classList.toggle('btn-outline-dark', !esTodas);
+    }
+
+    if (!categoriasCache.length) {
+        contenedor.innerHTML = '<div class="col-12"><p class="text-muted small py-2 mb-0">Sin categorías disponibles.</p></div>';
         return;
     }
 
-    barra.innerHTML = categoriasCache.map((cat, idx) => {
-        const esUltimaImpar = (categoriasCache.length % 2 !== 0) && (idx === categoriasCache.length - 1);
-        const colClass = esUltimaImpar ? 'col-12 col-md' : 'col-6 col-md';
-        const activa = String(categoriaSeleccionada) === String(cat.id_categoria);
+    contenedor.innerHTML = categoriasCache.map(cat => {
+        const idCat = String(cat.id_categoria);
+        const imgUrl = cat.imagen_url || 'logo.jpeg';
+        const activa = String(categoriaActiva) === idCat;
 
         return `
-            <div class="${colClass}">
-                <button type="button" class="btn ${activa ? 'btn-dark active' : 'btn-outline-dark'} w-100 py-3 btn-filtro-cat" data-categoria="${escapeHtml(cat.id_categoria)}">
-                    ${escapeHtml(cat.nombre)}
+            <div class="col-6 col-md-4 col-lg-2">
+                <button type="button"
+                        class="card border-0 shadow-sm w-100 overflow-hidden position-relative p-0 btn-filtro-cat ${activa ? 'border border-3 border-danger' : ''}"
+                        data-categoria="${escapeHtml(idCat)}"
+                        style="height: 120px;">
+                    <img src="${escapeHtml(imgUrl)}"
+                         alt="${escapeHtml(cat.nombre)}"
+                         class="w-100 h-100 object-fit-cover">
+                    <div class="position-absolute top-0 start-0 w-100 h-100 d-flex align-items-end p-2"
+                         style="background: linear-gradient(to top, rgba(0,0,0,0.78), rgba(0,0,0,0.12));">
+                        <span class="text-white fw-bold small text-truncate">${escapeHtml(cat.nombre)}</span>
+                    </div>
                 </button>
             </div>
         `;
     }).join('');
 }
 
-async function cargarCategoriasDesdeSupabase() {
-    const { data, error } = await supabase
-        .from('categorias')
-        .select('id_categoria, nombre, descripcion, activo')
-        .eq('activo', true)
-        .order('id_categoria', { ascending: true });
-
-    if (error) {
-        console.error('Error al cargar categorías:', error.message);
-        categoriasCache = [];
-    } else {
-        categoriasCache = data || [];
-    }
-
-    renderizarBarraCategorias();
-}
-
-function renderizarTarjetaProducto(prod) {
-    const imgUrl = prod.imagen_url || 'logo.jpeg';
-    const precioFmt = formatearColones(prod.precio);
-    const stockCant = Number(prod.stock ?? 0);
-    const sinStock = stockCant <= 0;
-
-    return `
-        <div class="col-12 col-sm-6 col-md-4 col-lg-3">
-            <div class="card h-100 shadow-sm border-0">
-                <img src="${escapeHtml(imgUrl)}" class="card-img-top object-fit-cover" alt="${escapeHtml(prod.nombre)}" style="height: 200px;">
-                <div class="card-body d-flex flex-column">
-                    <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-                        <h5 class="card-title fw-bold mb-0">${escapeHtml(prod.nombre)}</h5>
-                        <span class="badge ${sinStock ? 'bg-secondary' : 'bg-success'}">
-                            ${sinStock ? 'Agotado' : `${stockCant} disp.`}
-                        </span>
-                    </div>
-                    <p class="card-text text-muted small flex-grow-1">${escapeHtml(prod.descripcion || 'Sin descripción adicional.')}</p>
-                    <div class="fw-bold fs-5 text-dey-blue mb-3">${precioFmt}</div>
-                    <button type="button" class="btn btn-dey-pink w-100 fw-bold btn-agregar-carrito" data-id="${prod.id_producto}" ${sinStock ? 'disabled' : ''}>
-                        <i class="bi bi-cart-plus me-1"></i> ${sinStock ? 'Agotado' : 'Agregar al Carrito'}
-                    </button>
-                </div>
-            </div>
-        </div>
-    `;
-}
-
-function renderizarCatalogo() {
+async function cargarProductos() {
     const contenedor = document.getElementById('catalogoProductos');
-    const titulo = document.getElementById('tituloCatalogo');
     if (!contenedor) return;
-
-    if (!productosCache || productosCache.length === 0) {
-        contenedor.innerHTML = '<div class="col-12"><p class="text-center text-muted py-4">No hay productos disponibles en este momento.</p></div>';
-        return;
-    }
-
-    let htmlFinal = '';
-
-    if (categoriaSeleccionada === 'all') {
-        if (titulo) titulo.textContent = 'Catálogo Disponible';
-
-        categoriasCache.forEach(cat => {
-            const items = productosCache.filter(p => Number(p.id_categoria) === Number(cat.id_categoria));
-            if (items.length > 0) {
-                htmlFinal += `
-                    <div class="col-12 mt-4">
-                        <h4 class="fw-bold text-dey-blue border-bottom pb-2 mb-3">${escapeHtml(cat.nombre)}</h4>
-                    </div>
-                    ${items.map(renderizarTarjetaProducto).join('')}
-                `;
-            }
-        });
-
-        const idsConocidos = new Set(categoriasCache.map(c => Number(c.id_categoria)));
-        const sinCategoria = productosCache.filter(p => !p.id_categoria || !idsConocidos.has(Number(p.id_categoria)));
-        if (sinCategoria.length > 0) {
-            htmlFinal += `
-                <div class="col-12 mt-4">
-                    <h4 class="fw-bold text-dey-blue border-bottom pb-2 mb-3">Otros Productos</h4>
-                </div>
-                ${sinCategoria.map(renderizarTarjetaProducto).join('')}
-            `;
-        }
-    } else {
-        const idCatNum = Number(categoriaSeleccionada);
-        const infoCat = categoriasCache.find(c => Number(c.id_categoria) === idCatNum);
-        const nombreCat = infoCat ? infoCat.nombre : 'Categoría';
-
-        if (titulo) titulo.textContent = `Categoría: ${nombreCat}`;
-
-        const filtrados = productosCache.filter(p => Number(p.id_categoria) === idCatNum);
-
-        if (filtrados.length === 0) {
-            htmlFinal = `<div class="col-12"><p class="text-center text-muted py-4">Aún no hay productos publicados en <strong>${escapeHtml(nombreCat)}</strong>.</p></div>`;
-        } else {
-            htmlFinal = filtrados.map(renderizarTarjetaProducto).join('');
-        }
-    }
-
-    contenedor.innerHTML = htmlFinal;
-}
-
-async function cargarProductosDesdeSupabase() {
-    const contenedor = document.getElementById('catalogoProductos');
-    if (contenedor) {
-        contenedor.innerHTML = '<div class="col-12"><p class="text-center text-muted py-4">Cargando productos...</p></div>';
-    }
 
     const { data, error } = await supabase
         .from('productos')
         .select('*')
-        .eq('activo', true)
+        .neq('activo', false)
         .order('id_producto', { ascending: false });
 
     if (error) {
-        console.error('Error al cargar catálogo:', error.message);
-        if (contenedor) {
-            contenedor.innerHTML = '<div class="col-12"><p class="text-center text-danger py-4">Error al conectar con la tienda.</p></div>';
-        }
+        console.error('Error cargando productos:', error.message);
+        contenedor.innerHTML = '<p class="text-center text-danger py-4">Error al cargar productos.</p>';
         return;
     }
 
@@ -213,177 +120,107 @@ async function cargarProductosDesdeSupabase() {
     renderizarCatalogo();
 }
 
-function sincronizarEstadoBotonesFiltro(valorActivo) {
-    const botones = document.querySelectorAll('.btn-filtro-cat');
-    botones.forEach(btn => {
-        const esActivo = String(btn.dataset.categoria) === String(valorActivo);
-        btn.classList.toggle('btn-dark', esActivo);
-        btn.classList.toggle('active', esActivo);
-        btn.classList.toggle('btn-outline-dark', !esActivo);
-    });
-}
+function renderizarCatalogo() {
+    const contenedor = document.getElementById('catalogoProductos');
+    const titulo = document.getElementById('tituloCatalogo');
+    if (!contenedor) return;
 
-function inicializarFiltrosCategoria() {
-    document.addEventListener('click', (e) => {
-        const btn = e.target.closest('.btn-filtro-cat');
-        if (!btn) return;
-
-        categoriaSeleccionada = btn.dataset.categoria || 'all';
-        sincronizarEstadoBotonesFiltro(categoriaSeleccionada);
-        renderizarCatalogo();
-    });
-}
-
-async function obtenerOCrearCarritoActivo(idUsuario) {
-    const { data: carritoExistente, error: errorBusqueda } = await supabase
-        .from('carrito')
-        .select('id_carrito')
-        .eq('id_usuario', idUsuario)
-        .eq('estado', 'activo')
-        .order('id_carrito', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-    if (errorBusqueda) {
-        throw errorBusqueda;
+    let lista = productosCache;
+    if (categoriaActiva !== 'all') {
+        const idNum = Number(categoriaActiva);
+        lista = productosCache.filter(p => Number(p.id_categoria) === idNum);
+        const cat = categoriasCache.find(c => Number(c.id_categoria) === idNum);
+        if (titulo) titulo.textContent = cat ? `Categoría: ${cat.nombre}` : 'Catálogo Filtrado';
+    } else if (titulo) {
+        titulo.textContent = 'Catálogo Disponible';
     }
 
-    if (carritoExistente) {
-        return carritoExistente.id_carrito;
+    if (!lista.length) {
+        contenedor.innerHTML = '<p class="text-center text-muted py-4">No hay productos en esta categoría.</p>';
+        return;
     }
 
-    const { data: carritoCreado, error: errorCrear } = await supabase
-        .from('carrito')
-        .insert([{
-            id_usuario: idUsuario,
-            estado: 'activo',
-            fecha_creacion: new Date().toISOString(),
-            fecha_actualizacion: new Date().toISOString()
-        }])
-        .select('id_carrito')
-        .single();
+    contenedor.innerHTML = lista.map(prod => {
+        const imgUrl = prod.imagen_url || 'logo.jpeg';
+        const stock = Number(prod.stock ?? 0);
 
-    if (errorCrear) {
-        throw errorCrear;
-    }
-
-    return carritoCreado.id_carrito;
+        return `
+            <div class="col-6 col-md-4 col-lg-3">
+                <div class="card h-100 border-0 shadow-sm">
+                    <img src="${escapeHtml(imgUrl)}"
+                         alt="${escapeHtml(prod.nombre)}"
+                         class="card-img-top object-fit-cover"
+                         style="height: 190px;">
+                    <div class="card-body d-flex flex-column">
+                        <h6 class="card-title fw-bold text-dey-blue mb-1">${escapeHtml(prod.nombre)}</h6>
+                        ${prod.descripcion ? `<p class="card-text text-muted small text-truncate mb-2">${escapeHtml(prod.descripcion)}</p>` : ''}
+                        <div class="mt-auto">
+                            <div class="fw-bold fs-6 mb-2">${formatearColones(prod.precio)}</div>
+                            <button type="button"
+                                    class="btn btn-sm btn-dey-pink w-100 fw-bold btn-agregar-carrito"
+                                    data-id="${prod.id_producto}"
+                                    ${stock <= 0 ? 'disabled' : ''}>
+                                ${stock > 0 ? '<i class="bi bi-cart-plus me-1"></i>Agregar' : 'Agotado'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
 }
 
-async function manejarAgregarAlCarrito(idProducto) {
-    const prod = productosCache.find(p => Number(p.id_producto) === idProducto);
+function agregarAlCarrito(idProducto) {
+    const prod = productosCache.find(p => Number(p.id_producto) === Number(idProducto));
     if (!prod) return;
 
-    const stockDisponible = Number(prod.stock ?? 0);
-    if (stockDisponible <= 0) {
-        Swal.fire('Agotado', 'Este producto no tiene stock disponible.', 'info');
-        return;
-    }
+    const carrito = JSON.parse(localStorage.getItem('carritoDEY') || '[]');
+    const existente = carrito.find(item => Number(item.id_producto) === Number(idProducto));
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
-        const irLogin = await Swal.fire({
-            icon: 'info',
-            title: 'Inicia sesión',
-            text: 'Necesitas iniciar sesión para guardar productos en tu carrito.',
-            showCancelButton: true,
-            confirmButtonColor: '#ff66c4',
-            cancelButtonColor: '#6c757d',
-            confirmButtonText: 'Ir a Iniciar Sesión',
-            cancelButtonText: 'Cancelar'
+    if (existente) {
+        existente.cantidad = (Number(existente.cantidad) || 1) + 1;
+    } else {
+        carrito.push({
+            id_producto: prod.id_producto,
+            nombre: prod.nombre,
+            precio: Number(prod.precio) || 0,
+            imagen_url: prod.imagen_url || 'logo.jpeg',
+            cantidad: 1
         });
-
-        if (irLogin.isConfirmed) {
-            window.location.href = 'login.html';
-        }
-        return;
     }
 
-    try {
-        const idCarrito = await obtenerOCrearCarritoActivo(user.id);
+    localStorage.setItem('carritoDEY', JSON.stringify(carrito));
+    actualizarContadorCarrito();
 
-        const { data: itemExistente, error: errorItem } = await supabase
-            .from('item_carrito')
-            .select('id_item_carrito, cantidad')
-            .eq('id_carrito', idCarrito)
-            .eq('id_producto', idProducto)
-            .maybeSingle();
-
-        if (errorItem) {
-            throw errorItem;
-        }
-
-        if (itemExistente) {
-            const nuevaCantidad = Number(itemExistente.cantidad || 0) + 1;
-
-            if (nuevaCantidad > stockDisponible) {
-                Swal.fire(
-                    'Límite de stock',
-                    `Solo hay ${stockDisponible} unidad(es) disponible(s) de "${prod.nombre}".`,
-                    'warning'
-                );
-                return;
-            }
-
-            const { error: errorUpdate } = await supabase
-                .from('item_carrito')
-                .update({ cantidad: nuevaCantidad })
-                .eq('id_item_carrito', itemExistente.id_item_carrito);
-
-            if (errorUpdate) {
-                throw errorUpdate;
-            }
-        } else {
-            const { error: errorInsert } = await supabase
-                .from('item_carrito')
-                .insert([{
-                    id_carrito: idCarrito,
-                    id_producto: idProducto,
-                    cantidad: 1
-                }]);
-
-            if (errorInsert) {
-                throw errorInsert;
-            }
-        }
-
-        await supabase
-            .from('carrito')
-            .update({ fecha_actualizacion: new Date().toISOString() })
-            .eq('id_carrito', idCarrito);
-
-        await actualizarContadorCarrito();
-
+    if (window.Swal) {
         Swal.fire({
             icon: 'success',
-            title: 'Agregado al carrito',
-            text: `"${prod.nombre}" se guardó en tu carrito.`,
-            confirmButtonColor: '#ff66c4',
-            timer: 1500,
+            title: 'Agregado',
+            text: `${prod.nombre} se añadió al carrito.`,
+            timer: 1100,
             showConfirmButton: false
         });
-    } catch (error) {
-        console.error('Error al agregar al carrito:', error.message);
-        Swal.fire('Error', error.message || 'No se pudo agregar el producto al carrito.', 'error');
     }
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-    inicializarFiltrosCategoria();
-    await actualizarContadorCarrito();
-    await cargarCategoriasDesdeSupabase();
-    await cargarProductosDesdeSupabase();
+    actualizarContadorCarrito();
+    await cargarCategorias();
+    await cargarProductos();
 
-    const contenedor = document.getElementById('catalogoProductos');
-    if (contenedor) {
-        contenedor.addEventListener('click', (e) => {
-            const btnCarrito = e.target.closest('.btn-agregar-carrito');
-            if (!btnCarrito) return;
+    document.addEventListener('click', (e) => {
+        const btnFiltro = e.target.closest('.btn-filtro-cat');
+        if (btnFiltro) {
+            categoriaActiva = btnFiltro.dataset.categoria || 'all';
+            renderizarBarraCategorias();
+            renderizarCatalogo();
+            return;
+        }
 
-            const idProd = Number(btnCarrito.dataset.id);
-            if (!Number.isNaN(idProd)) {
-                manejarAgregarAlCarrito(idProd);
-            }
-        });
-    }
+        const btnAgregar = e.target.closest('.btn-agregar-carrito');
+        if (btnAgregar) {
+            const idProd = Number(btnAgregar.dataset.id);
+            if (!Number.isNaN(idProd)) agregarAlCarrito(idProd);
+        }
+    });
 });
