@@ -33,6 +33,41 @@ function obtenerNombreCategoria(idCategoria) {
     return cat.activo === false ? `${cat.nombre} (Inactiva)` : cat.nombre;
 }
 
+async function subirArchivoStorage(archivo, carpeta = 'productos') {
+    const extension = archivo.name.split('.').pop()?.toLowerCase() || 'jpg';
+    const prefijo = carpeta === 'categorias' ? 'cat' : 'prod';
+    const rutaArchivo = `${carpeta}/${prefijo}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${extension}`;
+
+    const { error: uploadError } = await supabase.storage
+        .from(BUCKET_PRODUCTOS)
+        .upload(rutaArchivo, archivo, {
+            cacheControl: '3600',
+            upsert: false
+        });
+
+    if (uploadError) {
+        throw uploadError;
+    }
+
+    const { data: urlData } = supabase.storage
+        .from(BUCKET_PRODUCTOS)
+        .getPublicUrl(rutaArchivo);
+
+    return urlData.publicUrl;
+}
+
+function setPreviewCategoria(url) {
+    const preview = document.getElementById('previewImagenCat');
+    if (!preview) return;
+    if (url) {
+        preview.src = url;
+        preview.classList.remove('d-none');
+    } else {
+        preview.removeAttribute('src');
+        preview.classList.add('d-none');
+    }
+}
+
 function poblarSelectCategorias(idSeleccionado = '') {
     const select = document.getElementById('categoriaProd');
     if (!select) return;
@@ -61,15 +96,19 @@ function renderizarTablaCategorias() {
     if (!tbody) return;
 
     if (!categoriasCache || categoriasCache.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No hay categorías registradas.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No hay categorías registradas.</td></tr>';
         return;
     }
 
     tbody.innerHTML = categoriasCache.map(cat => {
         const estaActiva = cat.activo !== false;
+        const imgUrl = cat.imagen_url || 'logo.jpeg';
         return `
             <tr>
                 <td class="fw-semibold">#${escapeHtml(cat.id_categoria)}</td>
+                <td>
+                    <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(cat.nombre)}" width="44" height="44" class="object-fit-cover rounded border">
+                </td>
                 <td class="fw-semibold">${escapeHtml(cat.nombre)}</td>
                 <td>
                     <span class="badge ${estaActiva ? 'bg-success' : 'bg-secondary'}">
@@ -98,7 +137,7 @@ async function cargarCategorias(idSeleccionado = '') {
     const tbody = document.getElementById('tablaCategoriasBody');
     const { data, error } = await supabase
         .from('categorias')
-        .select('id_categoria, nombre, activo')
+        .select('id_categoria, nombre, activo, imagen_url')
         .order('id_categoria', { ascending: true });
 
     if (error) {
@@ -106,7 +145,7 @@ async function cargarCategorias(idSeleccionado = '') {
         categoriasCache = [];
         poblarSelectCategorias(idSeleccionado);
         if (tbody) {
-            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-danger py-3">Error al cargar categorías.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger py-3">Error al cargar categorías.</td></tr>';
         }
         return;
     }
@@ -122,22 +161,134 @@ function abrirModalCategoria(cat = null) {
     const idInput = document.getElementById('idCategoriaEdit');
     const nombreInput = document.getElementById('nombreCategoria');
     const activaInput = document.getElementById('activaCategoria');
+    const imagenInput = document.getElementById('imagenCategoria');
+    const imagenActualInput = document.getElementById('imagenCategoriaActual');
+
+    if (imagenInput) imagenInput.value = '';
 
     if (cat) {
         if (tituloEl) tituloEl.textContent = 'Editar Categoría';
         if (idInput) idInput.value = String(cat.id_categoria);
         if (nombreInput) nombreInput.value = cat.nombre || '';
         if (activaInput) activaInput.checked = cat.activo !== false;
+        if (imagenActualInput) imagenActualInput.value = cat.imagen_url || '';
+        setPreviewCategoria(cat.imagen_url || 'logo.jpeg');
     } else {
         if (tituloEl) tituloEl.textContent = 'Nueva Categoría';
         if (idInput) idInput.value = '';
         if (nombreInput) nombreInput.value = '';
         if (activaInput) activaInput.checked = true;
+        if (imagenActualInput) imagenActualInput.value = '';
+        setPreviewCategoria('');
     }
 
     if (modalEl && window.bootstrap) {
         const instancia = window.bootstrap.Modal.getOrCreateInstance(modalEl);
         instancia.show();
+    }
+}
+
+async function editarCategoriaModal(idCategoria) {
+    const cat = categoriasCache.find(item => Number(item.id_categoria) === Number(idCategoria));
+    if (!cat) return;
+
+    const imgActual = cat.imagen_url || 'logo.jpeg';
+
+    const { value: formValues } = await Swal.fire({
+        title: 'Editar Categoría',
+        html: `
+            <div class="text-start">
+                <div class="d-flex align-items-center gap-3 mb-3">
+                    <img id="swalCatPreviewImg" src="${escapeHtml(imgActual)}" alt="${escapeHtml(cat.nombre)}" width="64" height="64" class="object-fit-cover rounded border">
+                    <div class="flex-grow-1">
+                        <label class="form-label fw-semibold mb-1" for="swalCatImagen">Cambiar imagen (opcional)</label>
+                        <input id="swalCatImagen" type="file" accept="image/*" class="form-control form-control-sm">
+                    </div>
+                </div>
+
+                <label class="form-label fw-semibold mb-1" for="swalCatNombre">Nombre</label>
+                <input id="swalCatNombre" class="form-control mb-3" value="${escapeHtml(cat.nombre || '')}">
+
+                <div class="form-check">
+                    <input id="swalCatActiva" type="checkbox" class="form-check-input" ${cat.activo !== false ? 'checked' : ''}>
+                    <label class="form-check-label" for="swalCatActiva">Categoría activa</label>
+                </div>
+            </div>
+        `,
+        focusConfirm: false,
+        showCancelButton: true,
+        confirmButtonColor: '#ff66c4',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Guardar cambios',
+        cancelButtonText: 'Cancelar',
+        didOpen: () => {
+            const inputImg = document.getElementById('swalCatImagen');
+            const previewImg = document.getElementById('swalCatPreviewImg');
+            if (inputImg && previewImg) {
+                inputImg.addEventListener('change', () => {
+                    const file = inputImg.files?.[0];
+                    previewImg.src = file ? URL.createObjectURL(file) : imgActual;
+                });
+            }
+        },
+        preConfirm: () => {
+            const nombre = document.getElementById('swalCatNombre').value.trim();
+            const activo = Boolean(document.getElementById('swalCatActiva').checked);
+            const archivoNuevaImg = document.getElementById('swalCatImagen')?.files?.[0] || null;
+
+            if (!nombre) {
+                Swal.showValidationMessage('El nombre no puede quedar vacío.');
+                return false;
+            }
+
+            return { nombre, activo, archivoNuevaImg };
+        }
+    });
+
+    if (!formValues) return;
+
+    try {
+        Swal.fire({
+            title: 'Guardando cambios...',
+            text: formValues.archivoNuevaImg ? 'Subiendo nueva imagen y actualizando categoría.' : 'Actualizando categoría.',
+            allowOutsideClick: false,
+            didOpen: () => Swal.showLoading()
+        });
+
+        let imagen_url = cat.imagen_url || null;
+        if (formValues.archivoNuevaImg) {
+            imagen_url = await subirArchivoStorage(formValues.archivoNuevaImg, 'categorias');
+        }
+
+        const { error } = await supabase
+            .from('categorias')
+            .update({
+                nombre: formValues.nombre,
+                activo: formValues.activo,
+                imagen_url
+            })
+            .eq('id_categoria', idCategoria);
+
+        if (error) throw error;
+
+        const selectActual = document.getElementById('categoriaProd')?.value || '';
+        const nuevoSeleccionado = formValues.activo
+            ? idCategoria
+            : (Number(selectActual) === Number(idCategoria) ? '' : selectActual);
+
+        await cargarCategorias(nuevoSeleccionado);
+        await cargarProductos();
+
+        await Swal.fire({
+            icon: 'success',
+            title: 'Actualizada',
+            text: 'La categoría se guardó correctamente.',
+            timer: 1400,
+            showConfirmButton: false
+        });
+    } catch (error) {
+        console.error('Error al editar categoría:', error.message);
+        Swal.fire('Error', error.message || 'No se pudieron guardar los cambios.', 'error');
     }
 }
 
@@ -147,18 +298,36 @@ async function guardarCategoria(e) {
     const idEdit = document.getElementById('idCategoriaEdit').value.trim();
     const nombre = document.getElementById('nombreCategoria').value.trim();
     const activo = Boolean(document.getElementById('activaCategoria').checked);
+    const archivoCat = document.getElementById('imagenCategoria')?.files?.[0] || null;
+    const imagenActual = document.getElementById('imagenCategoriaActual')?.value.trim() || null;
 
     if (!nombre) {
         Swal.fire('Nombre requerido', 'Ingresa un nombre para la categoría.', 'warning');
         return;
     }
 
-    const payload = {
-        nombre,
-        activo
-    };
+    const btnSubmit = e.target.querySelector('button[type="submit"]');
+    if (btnSubmit) btnSubmit.disabled = true;
 
     try {
+        Swal.fire({
+            title: 'Guardando categoría...',
+            text: archivoCat ? 'Subiendo imagen y guardando cambios.' : 'Guardando en la base de datos.',
+            allowOutsideClick: false,
+            didOpen: () => Swal.showLoading()
+        });
+
+        let imagen_url = imagenActual;
+        if (archivoCat) {
+            imagen_url = await subirArchivoStorage(archivoCat, 'categorias');
+        }
+
+        const payload = {
+            nombre,
+            activo,
+            imagen_url
+        };
+
         let idGuardado = idEdit ? Number(idEdit) : null;
 
         if (idGuardado) {
@@ -198,6 +367,8 @@ async function guardarCategoria(e) {
     } catch (error) {
         console.error('Error al guardar categoría:', error.message);
         Swal.fire('Error', error.message || 'No se pudo guardar la categoría.', 'error');
+    } finally {
+        if (btnSubmit) btnSubmit.disabled = false;
     }
 }
 
@@ -414,6 +585,7 @@ async function editarProductoModal(idProducto) {
     if (!prod) return;
 
     const catActual = prod.id_categoria ? Number(prod.id_categoria) : '';
+    const imgActual = prod.imagen_url || 'logo.jpeg';
     const opcionesCat = categoriasCache
         .map(cat => `<option value="${cat.id_categoria}" ${Number(catActual) === Number(cat.id_categoria) ? 'selected' : ''}>${escapeHtml(cat.nombre)}${cat.activo === false ? ' (Inactiva)' : ''}</option>`)
         .join('');
@@ -422,6 +594,14 @@ async function editarProductoModal(idProducto) {
         title: 'Editar Producto',
         html: `
             <div class="text-start">
+                <div class="d-flex align-items-center gap-3 mb-3">
+                    <img id="swalPreviewImg" src="${escapeHtml(imgActual)}" alt="${escapeHtml(prod.nombre)}" width="64" height="64" class="object-fit-cover rounded border">
+                    <div class="flex-grow-1">
+                        <label class="form-label fw-semibold mb-1" for="swalImagen">Cambiar imagen (opcional)</label>
+                        <input id="swalImagen" type="file" accept="image/*" class="form-control form-control-sm">
+                    </div>
+                </div>
+
                 <label class="form-label fw-semibold mb-1" for="swalNombre">Nombre</label>
                 <input id="swalNombre" class="form-control mb-3" value="${escapeHtml(prod.nombre)}">
 
@@ -452,6 +632,16 @@ async function editarProductoModal(idProducto) {
         cancelButtonColor: '#6c757d',
         confirmButtonText: 'Guardar cambios',
         cancelButtonText: 'Cancelar',
+        didOpen: () => {
+            const inputImg = document.getElementById('swalImagen');
+            const previewImg = document.getElementById('swalPreviewImg');
+            if (inputImg && previewImg) {
+                inputImg.addEventListener('change', () => {
+                    const file = inputImg.files?.[0];
+                    previewImg.src = file ? URL.createObjectURL(file) : imgActual;
+                });
+            }
+        },
         preConfirm: () => {
             const nombre = document.getElementById('swalNombre').value.trim();
             const precio = parseFloat(document.getElementById('swalPrecio').value);
@@ -459,6 +649,7 @@ async function editarProductoModal(idProducto) {
             const catVal = document.getElementById('swalCategoria').value;
             const id_categoria = catVal ? parseInt(catVal, 10) : null;
             const descripcion = document.getElementById('swalDescripcion').value.trim();
+            const archivoNuevaImg = document.getElementById('swalImagen')?.files?.[0] || null;
 
             if (!nombre) {
                 Swal.showValidationMessage('El nombre no puede quedar vacío.');
@@ -478,55 +669,58 @@ async function editarProductoModal(idProducto) {
                 precio,
                 stock,
                 id_categoria,
-                descripcion: descripcion || null
+                descripcion: descripcion || null,
+                archivoNuevaImg
             };
         }
     });
 
     if (!formValues) return;
 
-    const { error } = await supabase
-        .from('productos')
-        .update(formValues)
-        .eq('id_producto', idProducto);
+    try {
+        Swal.fire({
+            title: 'Guardando cambios...',
+            text: formValues.archivoNuevaImg ? 'Subiendo nueva imagen y actualizando producto.' : 'Actualizando producto.',
+            allowOutsideClick: false,
+            didOpen: () => Swal.showLoading()
+        });
 
-    if (error) {
+        let imagen_url = prod.imagen_url || null;
+        if (formValues.archivoNuevaImg) {
+            imagen_url = await subirArchivoStorage(formValues.archivoNuevaImg, 'productos');
+        }
+
+        const { error } = await supabase
+            .from('productos')
+            .update({
+                nombre: formValues.nombre,
+                precio: formValues.precio,
+                stock: formValues.stock,
+                id_categoria: formValues.id_categoria,
+                descripcion: formValues.descripcion,
+                imagen_url
+            })
+            .eq('id_producto', idProducto);
+
+        if (error) throw error;
+
+        await Swal.fire({
+            icon: 'success',
+            title: 'Actualizado',
+            text: 'Los cambios del producto se guardaron correctamente.',
+            timer: 1400,
+            showConfirmButton: false
+        });
+
+        await cargarProductos();
+    } catch (error) {
         console.error('Error al editar producto:', error.message);
-        Swal.fire('Error', 'No se pudieron guardar los cambios.', 'error');
-        return;
+        Swal.fire('Error', error.message || 'No se pudieron guardar los cambios.', 'error');
     }
-
-    await Swal.fire({
-        icon: 'success',
-        title: 'Actualizado',
-        text: 'Los cambios del producto se guardaron correctamente.',
-        timer: 1400,
-        showConfirmButton: false
-    });
-
-    await cargarProductos();
 }
 
 async function subirImagenProducto(archivo) {
-    const extension = archivo.name.split('.').pop()?.toLowerCase() || 'jpg';
-    const nombreArchivo = `prod_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${extension}`;
-
-    const { error: uploadError } = await supabase.storage
-        .from(BUCKET_PRODUCTOS)
-        .upload(nombreArchivo, archivo, {
-            cacheControl: '3600',
-            upsert: false
-        });
-
-    if (uploadError) {
-        throw uploadError;
-    }
-
-    const { data: urlData } = supabase.storage
-        .from(BUCKET_PRODUCTOS)
-        .getPublicUrl(nombreArchivo);
-
-    return urlData.publicUrl;
+    return subirArchivoStorage(archivo, 'productos');
 }
 
 async function eliminarProducto(idProducto) {
@@ -574,6 +768,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    const inputImgCat = document.getElementById('imagenCategoria');
+    if (inputImgCat) {
+        inputImgCat.addEventListener('change', () => {
+            const file = inputImgCat.files?.[0];
+            const actual = document.getElementById('imagenCategoriaActual')?.value || '';
+            setPreviewCategoria(file ? URL.createObjectURL(file) : actual);
+        });
+    }
+
     const categoriaForm = document.getElementById('categoriaForm');
     if (categoriaForm) {
         categoriaForm.addEventListener('submit', guardarCategoria);
@@ -584,9 +787,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         tbodyCategorias.addEventListener('click', (e) => {
             const btnEditar = e.target.closest('.btn-editar-cat');
             if (btnEditar) {
+                e.preventDefault();
+                e.stopPropagation();
                 const idCat = Number(btnEditar.dataset.id);
-                const cat = categoriasCache.find(c => Number(c.id_categoria) === idCat);
-                if (cat) abrirModalCategoria(cat);
+                if (!Number.isNaN(idCat)) {
+                    editarCategoriaModal(idCat);
+                }
                 return;
             }
 
@@ -617,93 +823,4 @@ document.addEventListener('DOMContentLoaded', async () => {
             const nombre = document.getElementById('nombreProd').value.trim();
             const precio = parseFloat(document.getElementById('precioProd').value);
             const stock = parseInt(document.getElementById('stockProd').value, 10);
-            const catSelect = document.getElementById('categoriaProd');
-            const id_categoria = catSelect && catSelect.value ? parseInt(catSelect.value, 10) : null;
-            const archivo = document.getElementById('imagenProd').files[0];
-            const descripcion = document.getElementById('descripcionProd').value.trim();
-
-            if (!nombre || Number.isNaN(precio) || precio < 0 || Number.isNaN(stock) || stock < 0 || !archivo) {
-                Swal.fire('Datos incompletos', 'Revisa el nombre, precio, stock e imagen del producto.', 'warning');
-                return;
-            }
-
-            if (!id_categoria) {
-                Swal.fire('Categoría requerida', 'Selecciona una categoría para el producto.', 'warning');
-                return;
-            }
-
-            const btnSubmit = form.querySelector('button[type="submit"]');
-            if (btnSubmit) btnSubmit.disabled = true;
-
-            try {
-                Swal.fire({
-                    title: 'Guardando producto...',
-                    text: 'Subiendo imagen y registrando en la base de datos.',
-                    allowOutsideClick: false,
-                    didOpen: () => Swal.showLoading()
-                });
-
-                const imagen_url = await subirImagenProducto(archivo);
-
-                const { error: dbError } = await supabase
-                    .from('productos')
-                    .insert([{
-                        nombre,
-                        precio,
-                        stock,
-                        id_categoria,
-                        imagen_url,
-                        descripcion: descripcion || null,
-                        activo: true
-                    }]);
-
-                if (dbError) throw dbError;
-
-                const catGuardada = String(id_categoria);
-                form.reset();
-                document.getElementById('stockProd').value = '1';
-                poblarSelectCategorias(catGuardada);
-
-                await Swal.fire('¡Listo!', 'El producto se guardó correctamente.', 'success');
-                await cargarProductos();
-            } catch (error) {
-                console.error('Error al guardar producto:', error.message);
-                Swal.fire('Error', error.message || 'No se pudo guardar el producto.', 'error');
-            } finally {
-                if (btnSubmit) btnSubmit.disabled = false;
-            }
-        });
-    }
-
-    const tbody = document.getElementById('tablaProductosBody');
-    if (tbody) {
-        tbody.addEventListener('click', (e) => {
-            const btnDelta = e.target.closest('.btn-stock-delta');
-            if (btnDelta) {
-                const idProd = Number(btnDelta.dataset.id);
-                const delta = Number(btnDelta.dataset.delta);
-                if (!Number.isNaN(idProd) && !Number.isNaN(delta)) {
-                    ajustarStockProducto(idProd, delta);
-                }
-                return;
-            }
-
-            const btnEditar = e.target.closest('.btn-editar-prod');
-            if (btnEditar) {
-                const idProd = Number(btnEditar.dataset.id);
-                if (!Number.isNaN(idProd)) {
-                    editarProductoModal(idProd);
-                }
-                return;
-            }
-
-            const btnEliminar = e.target.closest('.btn-eliminar-prod');
-            if (btnEliminar) {
-                const idProd = Number(btnEliminar.dataset.id);
-                if (!Number.isNaN(idProd)) {
-                    eliminarProducto(idProd);
-                }
-            }
-        });
-    }
-});
+            const catSelect = document.get
